@@ -23,12 +23,12 @@ use chrono::NaiveDateTime;
 pub struct Game {
     pub timestamp: NaiveDateTime,
     pub id_a: i64,
-    pub name_a: String,
+    pub name_a_id: i32,
     pub char_a: i16,
     pub platform_a: i16,
     pub control_a: Option<i16>,
     pub id_b: i64,
-    pub name_b: String,
+    pub name_b_id: i32,
     pub char_b: i16,
     pub platform_b: i16,
     pub control_b: Option<i16>,
@@ -37,6 +37,43 @@ pub struct Game {
     pub value_a: i64,
     pub value_b: i64,
     pub real_timestamp: Option<NaiveDateTime>,
+}
+
+#[derive(QueryableByName, Clone)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct GameWithNames {
+    #[diesel(sql_type = diesel::sql_types::Timestamp)]
+    pub timestamp: NaiveDateTime,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamp>)]
+    pub real_timestamp: Option<NaiveDateTime>,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pub id_a: i64,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub name_a: String,
+    #[diesel(sql_type = diesel::sql_types::SmallInt)]
+    pub char_a: i16,
+    #[diesel(sql_type = diesel::sql_types::SmallInt)]
+    pub platform_a: i16,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::SmallInt>)]
+    pub control_a: Option<i16>,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pub id_b: i64,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub name_b: String,
+    #[diesel(sql_type = diesel::sql_types::SmallInt)]
+    pub char_b: i16,
+    #[diesel(sql_type = diesel::sql_types::SmallInt)]
+    pub platform_b: i16,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::SmallInt>)]
+    pub control_b: Option<i16>,
+    #[diesel(sql_type = diesel::sql_types::SmallInt)]
+    pub winner: i16,
+    #[diesel(sql_type = diesel::sql_types::SmallInt)]
+    pub game_floor: i16,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pub value_a: i64,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pub value_b: i64,
 }
 
 #[derive(Selectable, Insertable, Queryable, Identifiable)]

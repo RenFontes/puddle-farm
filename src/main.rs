@@ -134,7 +134,7 @@ async fn player_history(
     let count = params.count.unwrap_or(100) as i64;
     let offset = params.offset.unwrap_or(0) as i64;
 
-    let games: Vec<models::Game> =
+    let games: Vec<models::GameWithNames> =
         match db::get_games(player_id, char_id, count, offset, date_range, &mut db).await {
             Ok(games) => games,
             Err(e) => return Err((StatusCode::NOT_FOUND, e)),

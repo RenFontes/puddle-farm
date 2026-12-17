@@ -641,12 +641,14 @@ async fn fetch_global_leaderboards(
 async fn update_player_info(
     connection: &mut AsyncPgConnection,
     new_game: &Game,
+    name_a: &str,
+    name_b: &str,
 ) -> Result<(), String> {
     //Update player name in the player table
     insert_into(players::table)
         .values(&Player {
             id: new_game.id_a,
-            name: new_game.name_a.clone(),
+            name: name_a.to_owned(),
             platform: new_game.platform_a,
             api_key: None,
             rcode_check_code: None,
@@ -654,7 +656,7 @@ async fn update_player_info(
         .on_conflict(players::id)
         .do_update()
         .set((
-            players::name.eq(new_game.name_a.clone()),
+            players::name.eq(name_a.to_owned()),
             players::platform.eq(new_game.platform_a),
         ))
         .execute(connection)
@@ -664,7 +666,7 @@ async fn update_player_info(
     insert_into(players::table)
         .values(&Player {
             id: new_game.id_b,
-            name: new_game.name_b.clone(),
+            name: name_b.to_owned(),
             platform: new_game.platform_b,
             api_key: None,
             rcode_check_code: None,
@@ -672,7 +674,7 @@ async fn update_player_info(
         .on_conflict(players::id)
         .do_update()
         .set((
-            players::name.eq(new_game.name_b.clone()),
+            players::name.eq(name_b.to_owned()),
             players::platform.eq(new_game.platform_b),
         ))
         .execute(connection)
@@ -722,11 +724,13 @@ async fn update_player_info(
 async fn update_player_info_historical(
     connection: &mut AsyncPgConnection,
     new_game: &Game,
+    name_a: &str,
+    name_b: &str,
 ) -> Result<(), diesel::result::Error> {
     insert_into(players::table)
         .values(&Player {
             id: new_game.id_a,
-            name: new_game.name_a.clone(),
+            name: name_a.to_owned(),
             platform: new_game.platform_a,
             api_key: None,
             rcode_check_code: None,
@@ -739,7 +743,7 @@ async fn update_player_info_historical(
     insert_into(players::table)
         .values(&Player {
             id: new_game.id_b,
-            name: new_game.name_b.clone(),
+            name: name_b.to_owned(),
             platform: new_game.platform_b,
             api_key: None,
             rcode_check_code: None,
@@ -776,6 +780,33 @@ async fn update_player_info_historical(
     Ok(())
 }
 
+#[derive(diesel::QueryableByName)]
+struct NameIdRow {
+    #[diesel(sql_type = diesel::sql_types::Integer)]
+    id: i32,
+}
+
+async fn get_or_create_name_id(
+    connection: &mut AsyncPgConnection,
+    name: &str,
+    cache: &mut std::collections::HashMap<String, i32>,
+) -> Result<i32, diesel::result::Error> {
+    if let Some(id) = cache.get(name) {
+        return Ok(*id);
+    }
+    let row = diesel::sql_query(
+        "INSERT INTO name_catalog (name)
+         VALUES ($1)
+         ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+         RETURNING id",
+    )
+    .bind::<diesel::sql_types::Text, _>(name)
+    .get_result::<NameIdRow>(connection)
+    .await?;
+    cache.insert(name.to_owned(), row.id);
+    Ok(row.id)
+}
+
 async fn store_replays(
     connection: &mut AsyncPgConnection,
     mut replays: Vec<crate::responses::Replay>,
@@ -784,6 +815,8 @@ async fn store_replays(
     replays.reverse();
 
     let mut new_games = 0usize;
+    let mut name_cache: std::collections::HashMap<String, i32> =
+        std::collections::HashMap::new();
 
     //Try to keep order if possible
     let mut seconds_offset = 0;
@@ -824,11 +857,16 @@ async fn store_replays(
             fixed_timestamp = None;
         }
 
+        let name_a = r.player1.name.clone();
+        let name_b = r.player2.name.clone();
+        let name_a_id = get_or_create_name_id(connection, &name_a, &mut name_cache).await?;
+        let name_b_id = get_or_create_name_id(connection, &name_b, &mut name_cache).await?;
+
         let new_game = Game {
             timestamp: game_timestamp,
             real_timestamp: fixed_timestamp,
             id_a: field_or_skip!(r.player1.id.parse::<i64>(), "player 1 id", r.player1.id),
-            name_a: r.player1.name.clone(),
+            name_a_id,
             char_a: field_or_skip!(
                 i16::try_from(r.player1_character),
                 "player 1 character",
@@ -841,7 +879,7 @@ async fn store_replays(
             ),
             control_a: control_type_for_replay(game_timestamp, r.player1_control_type),
             id_b: field_or_skip!(r.player2.id.parse::<i64>(), "player 2 id", r.player2.id),
-            name_b: r.player2.name.clone(),
+            name_b_id,
             char_b: field_or_skip!(
                 i16::try_from(r.player2_character),
                 "player 2 character",
@@ -860,10 +898,12 @@ async fn store_replays(
         };
 
         if historical {
-            if let Err(e) = update_player_info_historical(connection, &new_game).await {
+            if let Err(e) =
+                update_player_info_historical(connection, &new_game, &name_a, &name_b).await
+            {
                 error!("update_player_info_historical failed: {e}");
             }
-        } else if let Err(e) = update_player_info(connection, &new_game).await {
+        } else if let Err(e) = update_player_info(connection, &new_game, &name_a, &name_b).await {
             error!("update_player_info failed: {e}");
         }
 
@@ -874,7 +914,15 @@ async fn store_replays(
             .await?;
 
         if count > 0 {
-            crate::alias_history::record_game_names(connection, &new_game).await?;
+            crate::alias_history::record_game_names(
+                connection,
+                new_game.id_a,
+                &name_a,
+                new_game.id_b,
+                &name_b,
+                new_game.real_timestamp.unwrap_or(new_game.timestamp),
+            )
+            .await?;
             if fixed_timestamp.is_some() {
                 seconds_offset += 1;
                 debug!(
@@ -1147,12 +1195,12 @@ mod control_storage_tests {
                 .and_hms_opt(12, 0, 0)
                 .unwrap(),
             id_a: PLAYER_A,
-            name_a: "ControlTestA".to_string(),
+            name_a_id: 1,
             char_a: 0,
             platform_a: 3,
             control_a: Some(control_a),
             id_b: PLAYER_B,
-            name_b: "ControlTestB".to_string(),
+            name_b_id: 2,
             char_b: 1,
             platform_b: 3,
             control_b: Some(control_b),
@@ -1186,7 +1234,14 @@ mod control_storage_tests {
         delete_players.execute(&mut db).await.unwrap();
 
         // First game: A plays Classic, B plays Nexus.
-        update_player_info(&mut db, &game(0, 1, 1000, 1010)).await.unwrap();
+        update_player_info(
+            &mut db,
+            &game(0, 1, 1000, 1010),
+            "ControlTestA",
+            "ControlTestB",
+        )
+        .await
+        .unwrap();
         let ids: HashSet<i64> = [PLAYER_A, PLAYER_B].into_iter().collect();
         let controls = crate::db::get_latest_controls(ids.clone(), &mut db)
             .await
@@ -1195,7 +1250,14 @@ mod control_storage_tests {
         assert_eq!(controls.get(&(PLAYER_B, 1)), Some(&Some(1)));
 
         // Second game: both switch control type, the stored value must follow.
-        update_player_info(&mut db, &game(1, 0, 1020, 1030)).await.unwrap();
+        update_player_info(
+            &mut db,
+            &game(1, 0, 1020, 1030),
+            "ControlTestA",
+            "ControlTestB",
+        )
+        .await
+        .unwrap();
         let controls = crate::db::get_latest_controls(ids, &mut db).await.unwrap();
         assert_eq!(controls.get(&(PLAYER_A, 0)), Some(&Some(1)));
         assert_eq!(controls.get(&(PLAYER_B, 1)), Some(&Some(0)));

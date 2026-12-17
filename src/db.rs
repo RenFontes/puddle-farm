@@ -369,15 +369,18 @@ async fn get_player_top_defeated(
                 char_id, timestamp, opponent_id, opponent_name,
                 opponent_char, opponent_value, opponent_control
          FROM (
-             SELECT char_a AS char_id, timestamp, id_b AS opponent_id,
-                    name_b AS opponent_name, char_b AS opponent_char,
-                    value_b AS opponent_value, control_b AS opponent_control
-             FROM games
-             WHERE id_a = $1 AND winner = 1
+             SELECT game.char_a AS char_id, game.timestamp, game.id_b AS opponent_id,
+                    opponent_name.name AS opponent_name, game.char_b AS opponent_char,
+                    game.value_b AS opponent_value, game.control_b AS opponent_control
+             FROM games AS game
+             JOIN name_catalog AS opponent_name ON opponent_name.id = game.name_b_id
+             WHERE game.id_a = $1 AND game.winner = 1
              UNION ALL
-             SELECT char_b, timestamp, id_a, name_a, char_a, value_a, control_a
-             FROM games
-             WHERE id_b = $1 AND winner = 2
+             SELECT game.char_b, game.timestamp, game.id_a, opponent_name.name,
+                    game.char_a, game.value_a, game.control_a
+             FROM games AS game
+             JOIN name_catalog AS opponent_name ON opponent_name.id = game.name_a_id
+             WHERE game.id_b = $1 AND game.winner = 2
          ) AS wins
          ORDER BY char_id, opponent_value DESC, timestamp DESC",
     )
@@ -718,37 +721,35 @@ pub async fn get_games(
     offset: i64,
     date_range: crate::handlers::player_history::MatchDateRange,
     db: &mut crate::Connection<'_>,
-) -> Result<Vec<models::Game>, String> {
-    let match_timestamp = crate::pull::coalesce(schema::games::real_timestamp, schema::games::timestamp);
-    let mut query = schema::games::table
-        .filter(
-            (schema::games::id_a
-                .eq(id)
-                .and(schema::games::char_a.eq(char_id)))
-            .or(schema::games::id_b
-                .eq(id)
-                .and(schema::games::char_b.eq(char_id))),
-        )
-        .select(models::Game::as_select())
-        .into_boxed();
-
-    if let Some(from) = date_range.from {
-        query = query.filter(match_timestamp.ge(from));
-    }
-    if let Some(to) = date_range.to_exclusive {
-        query = query.filter(match_timestamp.lt(to));
-    }
-
-    match query
-        .order(match_timestamp.desc())
-        .limit(count)
-        .offset(offset)
-        .load(db)
-        .await
-    {
-        Ok(games) => Ok(games),
-        Err(_) => Err("Games not found".to_string()),
-    }
+) -> Result<Vec<models::GameWithNames>, String> {
+    diesel::sql_query(
+        "SELECT game.timestamp, game.real_timestamp,
+                game.id_a, name_a.name AS name_a,
+                game.char_a, game.platform_a, game.control_a,
+                game.id_b, name_b.name AS name_b,
+                game.char_b, game.platform_b, game.control_b,
+                game.winner, game.game_floor, game.value_a, game.value_b
+         FROM games AS game
+         JOIN name_catalog AS name_a ON name_a.id = game.name_a_id
+         JOIN name_catalog AS name_b ON name_b.id = game.name_b_id
+         WHERE ((game.id_a = $1 AND game.char_a = $2)
+                OR (game.id_b = $1 AND game.char_b = $2))
+           AND ($3::TIMESTAMP IS NULL
+                OR COALESCE(game.real_timestamp, game.timestamp) >= $3)
+           AND ($4::TIMESTAMP IS NULL
+                OR COALESCE(game.real_timestamp, game.timestamp) < $4)
+         ORDER BY COALESCE(game.real_timestamp, game.timestamp) DESC
+         LIMIT $5 OFFSET $6",
+    )
+    .bind::<BigInt, _>(id)
+    .bind::<SmallInt, _>(char_id)
+    .bind::<Nullable<Timestamp>, _>(date_range.from)
+    .bind::<Nullable<Timestamp>, _>(date_range.to_exclusive)
+    .bind::<BigInt, _>(count)
+    .bind::<BigInt, _>(offset)
+    .get_results::<models::GameWithNames>(db)
+    .await
+    .map_err(|_| "Games not found".to_string())
 }
 
 pub async fn find_player(

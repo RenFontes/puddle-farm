@@ -5,12 +5,12 @@ diesel::table! {
         timestamp -> Timestamp,
         real_timestamp -> Nullable<Timestamp>,
         id_a -> Int8,
-        name_a -> Text,
+        name_a_id -> Int4,
         char_a -> Int2,
         platform_a -> Int2,
         control_a -> Nullable<Int2>,
         id_b -> Int8,
-        name_b -> Text,
+        name_b_id -> Int4,
         char_b -> Int2,
         platform_b -> Int2,
         control_b -> Nullable<Int2>,
@@ -46,6 +46,13 @@ diesel::table! {
         board -> Text,
         scope_char_id -> Int2,
         updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
+    name_catalog (id) {
+        id -> Int4,
+        name -> Text,
     }
 }
 
@@ -113,6 +120,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     hourly_player_counts,
     leaderboard_entries,
     leaderboard_snapshots,
+    name_catalog,
     player_names,
     player_profile_refreshes,
     player_profile_values,

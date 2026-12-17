@@ -2,20 +2,23 @@ use diesel::{prelude::*, query_dsl::methods::FilterDsl};
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 
 use crate::{
-    models::{Game, PlayerName},
+    models::PlayerName,
     schema::player_names,
 };
 
 pub async fn record_game_names(
     connection: &mut AsyncPgConnection,
-    game: &Game,
+    id_a: i64,
+    name_a: &str,
+    id_b: i64,
+    name_b: &str,
+    seen_at: chrono::NaiveDateTime,
 ) -> Result<(), diesel::result::Error> {
-    let seen_at = game.real_timestamp.unwrap_or(game.timestamp);
-    for (id, name) in [(game.id_a, &game.name_a), (game.id_b, &game.name_b)] {
+    for (id, name) in [(id_a, name_a), (id_b, name_b)] {
         diesel::insert_into(player_names::table)
             .values(PlayerName {
                 id,
-                name: name.clone(),
+                name: name.to_owned(),
                 last_seen_at: Some(seen_at),
             })
             .on_conflict((player_names::id, player_names::name))
@@ -67,29 +70,10 @@ mod tests {
                 .and_hms_opt(hour, 0, 0)
                 .unwrap()
         };
-        let mut live_game = Game {
-            timestamp: timestamp(13),
-            real_timestamp: None,
-            id_a: 1,
-            name_a: "Zeta".to_owned(),
-            char_a: 0,
-            platform_a: 0,
-            control_a: Some(0),
-            id_b: 2,
-            name_b: "Opponent".to_owned(),
-            char_b: 0,
-            platform_b: 0,
-            control_b: Some(0),
-            winner: 1,
-            game_floor: 0,
-            value_a: 0,
-            value_b: 0,
-        };
-        record_game_names(&mut connection, &live_game)
+        record_game_names(&mut connection, 1, "Zeta", 2, "Opponent", timestamp(13))
             .await
             .unwrap();
-        live_game.timestamp = timestamp(9);
-        record_game_names(&mut connection, &live_game)
+        record_game_names(&mut connection, 1, "Zeta", 2, "Opponent", timestamp(9))
             .await
             .unwrap();
 

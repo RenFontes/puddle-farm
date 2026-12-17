@@ -77,7 +77,7 @@ struct PlayerSet {
 
 pub async fn handle_get_player_history(
     player_id: i64,
-    games: Vec<models::Game>,
+    games: Vec<models::GameWithNames>,
     player_tags: HashMap<i64, Vec<(String, String)>>,
     legend_keys: std::collections::HashSet<(i64, i64)>,
 ) -> Result<PlayerGamesResponse, String> {
@@ -361,9 +361,9 @@ mod tests {
     }
 
     fn get_test_player_history_data()
-    -> (Vec<models::Game>, HashMap<i64, Vec<(String,String)>>) {
+    -> (Vec<models::GameWithNames>, HashMap<i64, Vec<(String,String)>>) {
       let games = vec![
-        models::Game {
+        models::GameWithNames {
           id_a: 1,
           id_b: 2,
           name_a: "Test".to_string(),
@@ -381,7 +381,7 @@ mod tests {
           game_floor: 1,
           winner: 1,
         },
-        models::Game {
+        models::GameWithNames {
           id_a: 1,
           id_b: 2,
           name_a: "Test".to_string(),

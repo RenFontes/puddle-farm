@@ -860,6 +860,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let mut connection = state.db_pool.get().await?;
             hourly_players::backfill(&mut connection, days).await?;
         }
+        Some("recover-replays") => {
+            let _guard = init_tracing("pull");
+            let minutes = args
+                .get(1)
+                .ok_or("usage: puddle-farm recover-replays <minutes>")?
+                .parse::<i64>()?;
+            pull::recover_replays_back_minutes(state, minutes)
+                .await
+                .map_err(std::io::Error::other)?;
+        }
         Some("replay-probe") => {
             tracing_subscriber::fmt()
                 .with_max_level(tracing::Level::INFO)

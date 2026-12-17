@@ -1314,6 +1314,30 @@ async fn recover_older_replays(
     Ok(())
 }
 
+pub async fn recover_replays_back_minutes(
+    state: crate::AppState,
+    minutes: i64,
+) -> Result<(), String> {
+    if minutes <= 0 {
+        return Err("minutes must be greater than 0".to_owned());
+    }
+    let token = crate::ggst_api::get_token(true).await?;
+    let mut connection = state
+        .db_pool
+        .get()
+        .await
+        .map_err(|error| format!("Could not get database connection: {error}"))?;
+    let latest = latest_replay_timestamp(&mut connection)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "No stored games to use as replay recovery boundary".to_owned())?;
+    let recover_since = latest - chrono::Duration::minutes(minutes);
+    info!(%recover_since, minutes, "Starting manual older replay recovery");
+    recover_older_replays(&mut connection, &token, recover_since)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 pub async fn backfill_replays(
     connection: &mut AsyncPgConnection,
     token: &str,

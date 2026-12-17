@@ -94,7 +94,10 @@ pauses between pages, and can be resumed by running the next range. ArcSys
 currently serves pages 0–99 (12,700 recent replays, roughly the most recent
 hour); the command stops cleanly when the server reports the end of the
 catalog. After backfilling games, run `backfill-hourly-players <days>` if the
-hourly player chart should include the recovered period. `/api/stats`, `/api/popularity`, `/api/matchups`, and `/api/distribution`
+hourly player chart should include the recovered period. Manual partition
+recovery for the last N minutes is available with
+`cargo run -- recover-replays <minutes>`; the puller runs the same partition
+recovery automatically whenever a normal pull hits the replay-page limit. `/api/stats`, `/api/popularity`, `/api/matchups`, and `/api/distribution`
 query PostgreSQL directly; there is no daily statistics job.
 
 #### Player API

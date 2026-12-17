@@ -1019,9 +1019,11 @@ struct LatestReplayTimestampRow {
 async fn latest_replay_timestamp(
     connection: &mut AsyncPgConnection,
 ) -> Result<Option<NaiveDateTime>, diesel::result::Error> {
-    let row = diesel::sql_query("SELECT MAX(timestamp) AS timestamp FROM games")
-        .get_result::<LatestReplayTimestampRow>(connection)
-        .await?;
+    let row = diesel::sql_query(
+        "SELECT MAX(COALESCE(real_timestamp, timestamp)) AS timestamp FROM games",
+    )
+    .get_result::<LatestReplayTimestampRow>(connection)
+    .await?;
     Ok(row.timestamp)
 }
 
@@ -1183,24 +1185,33 @@ async fn crawl_recovery_partition(
             return Ok(RecoveryPartitionResult::Complete);
         }
 
+        let current_time = Utc::now().naive_utc();
         let mut oldest: Option<NaiveDateTime> = None;
         let mut newest: Option<NaiveDateTime> = None;
         for replay in &page_replays {
-            if let Ok(timestamp) =
+            if let Ok(raw_timestamp) =
                 NaiveDateTime::parse_from_str(&replay.timestamp, "%Y-%m-%d %H:%M:%S")
             {
+                // Match the future-clock correction used when storing games so
+                // skewed client timestamps do not move the recovery boundary.
+                let timestamp = if raw_timestamp > current_time + chrono::Duration::seconds(2) {
+                    current_time
+                } else {
+                    raw_timestamp
+                };
                 oldest = Some(oldest.map_or(timestamp, |current| current.min(timestamp)));
                 newest = Some(newest.map_or(timestamp, |current| current.max(timestamp)));
             }
         }
 
+        let page_len = page_replays.len();
+        let (checked, existing) = existing_game_count(connection, &page_replays).await?;
+        let all_known = checked > 0 && existing == checked;
+
         if newest.is_some_and(|newest| newest < recover_since) {
             return Ok(RecoveryPartitionResult::Complete);
         }
 
-        let page_len = page_replays.len();
-        let (checked, existing) = existing_game_count(connection, &page_replays).await?;
-        let all_known = checked > 0 && existing == checked;
         if !all_known {
             connection
                 .transaction::<_, ReplayPullError, _>(|conn| {
@@ -1217,7 +1228,7 @@ async fn crawl_recovery_partition(
             "Replay recovery page processed"
         );
 
-        if oldest.is_some_and(|oldest| oldest <= recover_since) {
+        if all_known && oldest.is_some_and(|oldest| oldest <= recover_since) {
             return Ok(RecoveryPartitionResult::Complete);
         }
         if page_len < ggst_api::REPLAYS_PER_PAGE {

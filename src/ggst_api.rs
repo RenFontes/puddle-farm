@@ -155,9 +155,27 @@ async fn decode_session_response<T: for<'a> Deserialize<'a>>(
 }
 
 pub async fn get_player_stats(player_id: String) -> Result<String, String> {
+    match get_player_stats_once(&player_id).await {
+        Ok(result) => Ok(result),
+        Err(first_error) => {
+            warn!(%player_id, error = %first_error, "get_player_stats failed; retrying once");
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            match get_player_stats_once(&player_id).await {
+                Ok(result) => Ok(result),
+                Err(second_error) => {
+                    error!(%player_id, error = %second_error, "get_player_stats failed after retry");
+                    crate::alerts::notify_request_failure("get_player_stats", &second_error).await;
+                    Err(second_error)
+                }
+            }
+        }
+    }
+}
+
+async fn get_player_stats_once(player_id: &str) -> Result<String, String> {
     let token = get_token(false).await?;
     ensure_session_is_active(&token).await?;
-    let request_data = requests::generate_player_stats_request(player_id, &token);
+    let request_data = requests::generate_player_stats_request(player_id.to_owned(), &token);
     let request_data = encrypt_data(&request_data);
 
     let response = HTTP_CLIENT
@@ -563,6 +581,32 @@ pub async fn get_replay_page(
 }
 
 pub async fn get_replay_page_with_query(
+    token: &str,
+    index: usize,
+    params: requests::ReplayQueryParams,
+) -> Result<Vec<responses::Replay>, ReplayPageError> {
+    match fetch_replay_page_once(token, index, params.clone()).await {
+        Ok(replays) => Ok(replays),
+        Err(first_error) => {
+            warn!(page = index, error = %first_error, "get_replay failed; retrying once");
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            match fetch_replay_page_once(token, index, params).await {
+                Ok(replays) => Ok(replays),
+                Err(second_error) => {
+                    error!(page = index, error = %second_error, "get_replay failed after retry");
+                    crate::alerts::notify_request_failure(
+                        &format!("get_replay page {index}"),
+                        &second_error.to_string(),
+                    )
+                    .await;
+                    Err(second_error)
+                }
+            }
+        }
+    }
+}
+
+async fn fetch_replay_page_once(
     token: &str,
     index: usize,
     params: requests::ReplayQueryParams,

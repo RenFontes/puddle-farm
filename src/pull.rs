@@ -93,6 +93,7 @@ mod replay_schedule_tests {
 // Catch-up failures past page 0 degrade to a partial fetch instead of a
 // failed cycle.
 const MAX_REPLAY_PAGES: usize = 30;
+const REPLAY_CATALOG_PAGE_LIMIT: usize = 100;
 const BACKFILL_PAGE_DELAY_MS: u64 = 1000;
 const GLOBAL_LEADERBOARD_REFRESH_SECONDS: u64 = 24 * 60 * 60;
 const LEGEND_LEADERBOARD_REFRESH_SECONDS: u64 = 60 * 60;
@@ -153,7 +154,7 @@ pub async fn pull_and_update_continuous(state: crate::AppState) {
         loop {
             interval.tick().await;
 
-            let token = match ggst_api::get_token(true).await {
+            let token = match get_token_with_retry().await {
                 Ok(token) => token,
                 Err(error) => {
                     error!("Could not get a GGST API session: {error}");
@@ -174,10 +175,11 @@ pub async fn pull_and_update_continuous(state: crate::AppState) {
                     continue;
                 }
             };
-            let request_token = token.clone();
+            let previous_timestamp = latest_replay_timestamp(&mut connection).await.ok().flatten();
 
             let pull_result = connection
                 .transaction::<_, ReplayPullError, _>(|conn| {
+                    let request_token = token.clone();
                     async move { grab_games(conn, &request_token).await }.scope_boxed()
                 })
                 .await;
@@ -187,6 +189,22 @@ pub async fn pull_and_update_continuous(state: crate::AppState) {
                     log_replay_pull(&stats);
                     if let Err(error) = crate::db::record_successful_pull(&mut connection).await {
                         error!(%error, "Could not record successful replay pull heartbeat");
+                    }
+                    if stats.stop_reason == ReplayStopReason::PageLimit {
+                        match previous_timestamp {
+                            Some(recover_since) => {
+                                info!(%recover_since, "Replay backlog exceeded normal pull window; recovering older replays");
+                                if let Err(error) =
+                                    recover_older_replays(&mut connection, &token, recover_since)
+                                        .await
+                                {
+                                    error!(%error, "Older replay recovery failed");
+                                }
+                            }
+                            None => {
+                                warn!("Replay backlog exceeded normal pull window on an empty database; skipping older recovery");
+                            }
+                        }
                     }
                 }
                 Err(ReplayPullError::Session(error)) => {
@@ -386,36 +404,69 @@ trait LeaderboardSource: Sync {
     }
 }
 
+async fn retry_ggst_request<T, F, Fut>(operation: &str, mut request: F) -> Result<T, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    match request().await {
+        Ok(value) => Ok(value),
+        Err(first_error) => {
+            warn!(operation, error = %first_error, "GGST request failed; retrying once");
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            match request().await {
+                Ok(value) => Ok(value),
+                Err(second_error) => {
+                    error!(operation, error = %second_error, "GGST request failed after retry");
+                    crate::alerts::notify_request_failure(operation, &second_error).await;
+                    Err(second_error)
+                }
+            }
+        }
+    }
+}
+
 struct GameLeaderboards;
 impl LeaderboardSource for GameLeaderboards {
     async fn legend(&self) -> Result<Vec<crate::responses::LeaderboardEntry>, String> {
-        Ok(ggst_api::get_rank_match_legend()
-            .await?
-            .into_iter()
-            .map(Into::into)
-            .collect())
+        retry_ggst_request("ranking legend", || async {
+            Ok(ggst_api::get_rank_match_legend()
+                .await?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+        })
+        .await
     }
     async fn mr(
         &self,
         page: i64,
         character: i64,
     ) -> Result<Vec<crate::responses::LeaderboardEntry>, String> {
-        Ok(ggst_api::get_rank_match_mr(page, character)
-            .await?
-            .into_iter()
-            .map(Into::into)
-            .collect())
+        let operation = format!("ranking MR page {page} character {character}");
+        retry_ggst_request(&operation, || async {
+            Ok(ggst_api::get_rank_match_mr(page, character)
+                .await?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+        })
+        .await
     }
     async fn lp(
         &self,
         page: i64,
         character: i64,
     ) -> Result<Vec<crate::responses::LeaderboardEntry>, String> {
-        Ok(ggst_api::get_rank_match_lp(page, character)
-            .await?
-            .into_iter()
-            .map(Into::into)
-            .collect())
+        let operation = format!("ranking LP page {page} character {character}");
+        retry_ggst_request(&operation, || async {
+            Ok(ggst_api::get_rank_match_lp(page, character)
+                .await?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+        })
+        .await
     }
 }
 
@@ -941,6 +992,71 @@ async fn store_replays(
     Ok(new_games)
 }
 
+async fn get_token_with_retry() -> Result<String, String> {
+    match ggst_api::get_token(true).await {
+        Ok(token) => Ok(token),
+        Err(first_error) => {
+            warn!(error = %first_error, "Could not get GGST API session; retrying once");
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            match ggst_api::get_token(true).await {
+                Ok(token) => Ok(token),
+                Err(second_error) => {
+                    error!(error = %second_error, "Could not get GGST API session after retry");
+                    crate::alerts::notify_request_failure("GGST login/token", &second_error).await;
+                    Err(second_error)
+                }
+            }
+        }
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct LatestReplayTimestampRow {
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamp>)]
+    timestamp: Option<NaiveDateTime>,
+}
+
+async fn latest_replay_timestamp(
+    connection: &mut AsyncPgConnection,
+) -> Result<Option<NaiveDateTime>, diesel::result::Error> {
+    let row = diesel::sql_query("SELECT MAX(timestamp) AS timestamp FROM games")
+        .get_result::<LatestReplayTimestampRow>(connection)
+        .await?;
+    Ok(row.timestamp)
+}
+
+async fn existing_game_count(
+    connection: &mut AsyncPgConnection,
+    replays: &[crate::responses::Replay],
+) -> Result<(i64, i64), diesel::result::Error> {
+    let mut existing_query = games::table
+        .filter(sql::<diesel::sql_types::Bool>("FALSE"))
+        .into_boxed();
+    let mut checked: i64 = 0;
+    for r in replays {
+        let (Ok(ts), Ok(id_a), Ok(id_b)) = (
+            NaiveDateTime::parse_from_str(&r.timestamp, "%Y-%m-%d %H:%M:%S"),
+            r.player1.id.parse::<i64>(),
+            r.player2.id.parse::<i64>(),
+        ) else {
+            continue;
+        };
+        checked += 1;
+        existing_query = existing_query.or_filter(
+            games::timestamp
+                .eq(ts)
+                .and(games::id_a.eq(id_a))
+                .and(games::id_b.eq(id_b)),
+        );
+    }
+    let existing = if checked > 0 {
+        existing_query.count().get_result(connection).await?
+    } else {
+        0
+    };
+    Ok((checked, existing))
+}
+
 async fn grab_games(
     connection: &mut AsyncPgConnection,
     token: &str,
@@ -977,31 +1093,7 @@ async fn grab_games(
         // comparing timestamps: client clocks skew in both directions, so a
         // single stray timestamp must not end pagination early. A partially
         // known boundary page keeps paginating one more page.
-        let mut existing_query = games::table
-            .filter(sql::<diesel::sql_types::Bool>("FALSE"))
-            .into_boxed();
-        let mut checked: i64 = 0;
-        for r in &page_replays {
-            let (Ok(ts), Ok(id_a), Ok(id_b)) = (
-                NaiveDateTime::parse_from_str(&r.timestamp, "%Y-%m-%d %H:%M:%S"),
-                r.player1.id.parse::<i64>(),
-                r.player2.id.parse::<i64>(),
-            ) else {
-                continue;
-            };
-            checked += 1;
-            existing_query = existing_query.or_filter(
-                games::timestamp
-                    .eq(ts)
-                    .and(games::id_a.eq(id_a))
-                    .and(games::id_b.eq(id_b)),
-            );
-        }
-        let existing: i64 = if checked > 0 {
-            existing_query.count().get_result(connection).await?
-        } else {
-            0
-        };
+        let (checked, existing) = existing_game_count(connection, &page_replays).await?;
         known += usize::try_from(existing).unwrap_or(0);
 
         replays.extend(page_replays);
@@ -1052,6 +1144,174 @@ fn replay_catalog_reached_end(error: &ggst_api::ReplayPageError) -> bool {
     // The replay endpoint answers page indices past the end of the catalog
     // with server status 1 instead of an empty list.
     error.to_string().contains("GGST server returned status 1")
+}
+
+enum RecoveryPartitionResult {
+    Complete,
+    Saturated,
+}
+
+async fn fetch_recovery_replay_page(
+    token: &str,
+    page: usize,
+    params: crate::requests::ReplayQueryParams,
+) -> Result<Vec<crate::responses::Replay>, ReplayPullError> {
+    match ggst_api::get_replay_page_with_query(token, page, params).await {
+        Ok(replays) => Ok(replays),
+        Err(error) if error.blocks_session() => {
+            let message = format!("replay recovery page {page} failed: {error}");
+            ggst_api::block_session(token, &message).await;
+            Err(ReplayPullError::Session(message))
+        }
+        Err(error) => Err(ReplayPullError::Transient(format!(
+            "replay recovery page {page} failed: {error}"
+        ))),
+    }
+}
+
+async fn crawl_recovery_partition(
+    connection: &mut AsyncPgConnection,
+    token: &str,
+    params: &crate::requests::ReplayQueryParams,
+    recover_since: NaiveDateTime,
+    pages_fetched: &mut usize,
+) -> Result<RecoveryPartitionResult, ReplayPullError> {
+    for page in 0..REPLAY_CATALOG_PAGE_LIMIT {
+        let page_replays = fetch_recovery_replay_page(token, page, params.clone()).await?;
+        if page_replays.is_empty() {
+            debug!(page, ?params, "Replay recovery partition reached an empty page");
+            return Ok(RecoveryPartitionResult::Complete);
+        }
+
+        let mut oldest: Option<NaiveDateTime> = None;
+        let mut newest: Option<NaiveDateTime> = None;
+        for replay in &page_replays {
+            if let Ok(timestamp) =
+                NaiveDateTime::parse_from_str(&replay.timestamp, "%Y-%m-%d %H:%M:%S")
+            {
+                oldest = Some(oldest.map_or(timestamp, |current| current.min(timestamp)));
+                newest = Some(newest.map_or(timestamp, |current| current.max(timestamp)));
+            }
+        }
+
+        if newest.is_some_and(|newest| newest < recover_since) {
+            return Ok(RecoveryPartitionResult::Complete);
+        }
+
+        let page_len = page_replays.len();
+        let (checked, existing) = existing_game_count(connection, &page_replays).await?;
+        let all_known = checked > 0 && existing == checked;
+        if !all_known {
+            connection
+                .transaction::<_, ReplayPullError, _>(|conn| {
+                    async move { store_replays(conn, page_replays, true).await }.scope_boxed()
+                })
+                .await?;
+        }
+        *pages_fetched += 1;
+        debug!(
+            page,
+            page_len,
+            all_known,
+            ?params,
+            "Replay recovery page processed"
+        );
+
+        if oldest.is_some_and(|oldest| oldest <= recover_since) {
+            return Ok(RecoveryPartitionResult::Complete);
+        }
+        if page_len < ggst_api::REPLAYS_PER_PAGE {
+            return Ok(RecoveryPartitionResult::Complete);
+        }
+    }
+
+    Ok(RecoveryPartitionResult::Saturated)
+}
+
+fn split_recovery_filter(
+    params: &crate::requests::ReplayQueryParams,
+) -> Vec<crate::requests::ReplayQueryParams> {
+    if params.min_rank < params.max_rank {
+        let mid = params.min_rank + (params.max_rank - params.min_rank) / 2;
+        let mut left = params.clone();
+        left.max_rank = mid;
+        let mut right = params.clone();
+        right.min_rank = mid + 1;
+        return vec![left, right];
+    }
+    if params.winner == 0 {
+        let mut player_one = params.clone();
+        player_one.winner = 1;
+        let mut player_two = params.clone();
+        player_two.winner = 2;
+        return vec![player_one, player_two];
+    }
+    if params.char_2 == -1 {
+        return (0..crate::CHAR_NAMES.len() as i64)
+            .map(|char_id| {
+                let mut child = params.clone();
+                child.char_2 = char_id;
+                child
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
+async fn recover_older_replays(
+    connection: &mut AsyncPgConnection,
+    token: &str,
+    recover_since: NaiveDateTime,
+) -> Result<(), ReplayPullError> {
+    let mut pending = std::collections::VecDeque::new();
+    for char_idx in 0..crate::CHAR_NAMES.len() {
+        let mut params = crate::requests::ReplayQueryParams::default();
+        params.char_1 = char_idx as i64;
+        pending.push_back(params);
+    }
+
+    let mut pages_fetched = 0usize;
+    let mut partitions = 0usize;
+    while let Some(params) = pending.pop_front() {
+        partitions += 1;
+        match crawl_recovery_partition(
+            connection,
+            token,
+            &params,
+            recover_since,
+            &mut pages_fetched,
+        )
+        .await?
+        {
+            RecoveryPartitionResult::Complete => {}
+            RecoveryPartitionResult::Saturated => {
+                let children = split_recovery_filter(&params);
+                if children.is_empty() {
+                    warn!(
+                        ?params,
+                        "Replay recovery partition saturated and cannot be split further; older games might be missing"
+                    );
+                } else {
+                    info!(
+                        ?params,
+                        children = children.len(),
+                        "Splitting saturated replay recovery partition"
+                    );
+                    for child in children {
+                        pending.push_back(child);
+                    }
+                }
+            }
+        }
+    }
+
+    info!(
+        partitions,
+        pages = pages_fetched,
+        %recover_since,
+        "Older replay recovery finished"
+    );
+    Ok(())
 }
 
 pub async fn backfill_replays(
@@ -1145,6 +1405,60 @@ pub async fn backfill_replays(
         "Replay backfill finished"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod recovery_filter_tests {
+    use super::split_recovery_filter;
+    use crate::requests::ReplayQueryParams;
+
+    #[test]
+    fn splits_rank_range_into_covering_halves() {
+        let mut params = ReplayQueryParams::default();
+        params.char_1 = 3;
+        let children = split_recovery_filter(&params);
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].min_rank, params.min_rank);
+        assert_eq!(children[0].max_rank + 1, children[1].min_rank);
+        assert_eq!(children[1].max_rank, params.max_rank);
+    }
+
+    #[test]
+    fn splits_winner_after_rank_is_fixed() {
+        let mut params = ReplayQueryParams::default();
+        params.char_1 = 0;
+        params.min_rank = 5;
+        params.max_rank = 5;
+        let children = split_recovery_filter(&params);
+        assert_eq!(children.len(), 2);
+        assert_eq!(
+            children.iter().map(|child| child.winner).collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+    }
+
+    #[test]
+    fn splits_second_character_after_rank_and_winner_are_fixed() {
+        let mut params = ReplayQueryParams::default();
+        params.char_1 = 0;
+        params.min_rank = 0;
+        params.max_rank = 0;
+        params.winner = 1;
+        let children = split_recovery_filter(&params);
+        assert_eq!(children.len(), crate::CHAR_NAMES.len());
+        assert!(children.iter().all(|child| child.char_2 >= 0));
+    }
+
+    #[test]
+    fn returns_no_children_when_filter_is_fully_specified() {
+        let mut params = ReplayQueryParams::default();
+        params.char_1 = 0;
+        params.char_2 = 1;
+        params.min_rank = 0;
+        params.max_rank = 0;
+        params.winner = 1;
+        assert!(split_recovery_filter(&params).is_empty());
+    }
 }
 
 #[cfg(test)]

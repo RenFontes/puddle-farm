@@ -30,6 +30,7 @@ struct AppState {
 }
 
 mod alias_history;
+mod alerts;
 mod db;
 mod ggst_api;
 mod handlers;

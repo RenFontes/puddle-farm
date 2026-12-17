@@ -10,7 +10,7 @@ export function Footer({ language }: { language: Language }) {
       <Typography align="center">{messages.contribute}</Typography>
       <Box sx={{ minHeight: 100, textAlign: "center" }}>
         <Button
-          href="https://github.com/nemasu/puddle-farm"
+          href="https://github.com/RenFontes/puddle-farm"
           target="_blank"
           rel="noopener noreferrer"
           aria-label={messages.github}

@@ -50,19 +50,6 @@ export function LadderAboutContent({
             <strong>{messages.syncLimit}</strong>
           </dd>
         </div>
-        <div>
-          <dt>{messages.contact}</dt>
-          <dd>
-            <p>{messages.contactText}</p>
-            <a
-              href="https://discord.gg/vY4mE8exXB"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Discord ↗
-            </a>
-          </dd>
-        </div>
       </dl>
       <section className={styles.supporters} aria-labelledby="supporters-title">
         <h2 id="supporters-title">{messages.supporters}</h2>

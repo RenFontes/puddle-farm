@@ -78,7 +78,7 @@ export default async function TermsPage() {
           <Typography variant="h6">Contact</Typography>
           <Typography variant="body1">
             For questions about these terms or privacy policy, please contact us
-            through Discord. The Discord link can be found in the footer of the
+            through GitHub. The GitHub link can be found in the footer of the
             website.
           </Typography>
         </Box>

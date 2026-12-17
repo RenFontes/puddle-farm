@@ -22,36 +22,6 @@ function GameNavBar({ language }: { language: Language }) {
           >
             GGST
           </Link>
-          <Link
-            href="https://discord.gg/vY4mE8exXB"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={messages.discord}
-            color="inherit"
-            sx={{ display: "inline-flex", ml: "auto", p: 0.5 }}
-          >
-            {/* biome-ignore lint/performance/noImgElement: static SVG brand mark. */}
-            <img
-              alt=""
-              src="/discord-mark-white.svg"
-              style={{ width: 26, height: 20 }}
-            />
-          </Link>
-          <Link
-            href="https://patreon.com/nemasu"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={messages.patreon}
-            color="inherit"
-            sx={{ display: "inline-flex", p: 0.5 }}
-          >
-            {/* biome-ignore lint/performance/noImgElement: static SVG brand mark. */}
-            <img
-              alt=""
-              src="/patreon-mark-white.svg"
-              style={{ width: 24, height: 24 }}
-            />
-          </Link>
         </Toolbar>
       </Container>
     </AppBar>

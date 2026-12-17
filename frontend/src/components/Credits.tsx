@@ -22,12 +22,12 @@ export function Credits({ language }: { language: Language }) {
         {language === "en" ? (
           <>
             {messages.contributors}{" "}
-            <a href="https://github.com/nemasu/puddle-farm/graphs/contributors?all=1">
+            <a href="https://github.com/RenFontes/puddle-farm/graphs/contributors?all=1">
               GitHub
             </a>
           </>
         ) : (
-          <a href="https://github.com/nemasu/puddle-farm/graphs/contributors?all=1">
+          <a href="https://github.com/RenFontes/puddle-farm/graphs/contributors?all=1">
             {messages.contributors}
           </a>
         )}

@@ -1,8 +1,5 @@
 import localFont from "next/font/local";
-import Image from "next/image";
 import type { ReactNode } from "react";
-import discordMark from "../../../public/discord-mark-white.svg";
-import patreonMark from "../../../public/patreon-mark-white.svg";
 import { getMessages } from "../../lib/i18n";
 import { getIngestionStatus } from "../../lib/server/ingestion";
 import { getRequestPresentation } from "../../lib/server/site-preferences";
@@ -99,24 +96,6 @@ export async function LadderLayout({
               {messages.navigation.about}
             </Link>
           </nav>
-          <div className={styles.social}>
-            <a
-              href="https://discord.gg/vY4mE8exXB"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={messages.common.discord}
-            >
-              <Image src={discordMark} width={26} height={20} alt="" />
-            </a>
-            <a
-              href="https://patreon.com/nemasu"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={messages.common.patreon}
-            >
-              <Image src={patreonMark} width={24} height={24} alt="" />
-            </a>
-          </div>
           <Link
             className={styles.settings}
             href="/settings"
@@ -145,28 +124,12 @@ export async function LadderLayout({
         <p>{messages.footer.contribute}</p>
         <div className={styles.footerLinks}>
           <a
-            href="https://github.com/nemasu/puddle-farm"
+            href="https://github.com/RenFontes/puddle-farm"
             target="_blank"
             rel="noopener noreferrer"
             aria-label={messages.footer.github}
           >
             GitHub
-          </a>
-          <a
-            href="https://discord.gg/vY4mE8exXB"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={messages.common.discord}
-          >
-            Discord
-          </a>
-          <a
-            href="https://patreon.com/nemasu"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={messages.common.patreon}
-          >
-            Patreon
           </a>
           <Link href="/terms">{messages.footer.terms}</Link>
           <Link href="/settings">{messages.navigation.settings}</Link>

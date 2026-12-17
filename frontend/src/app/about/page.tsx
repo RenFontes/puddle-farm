@@ -107,18 +107,6 @@ export default async function AboutPage() {
       </Box>
       <Box sx={{ mb: 4 }}>
         <Typography variant="h5" sx={{ fontWeight: "bold", marginBottom: 1 }}>
-          {japanese ? messages.contact : "I have a suggestion/question."}
-        </Typography>
-        <Typography variant="body1">
-          {japanese ? (
-            messages.contactText
-          ) : (
-            <>Feel free to join Discord. The link is in the footer.</>
-          )}
-        </Typography>
-      </Box>
-      <Box sx={{ mb: 4 }}>
-        <Typography variant="h5" sx={{ fontWeight: "bold", marginBottom: 1 }}>
           {japanese ? messages.supporters : "Supporters 💜"}
         </Typography>
         <Typography variant="body1" sx={{ marginBottom: 1 }}>

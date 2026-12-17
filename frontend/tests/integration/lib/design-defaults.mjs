@@ -39,9 +39,7 @@ export async function checkDesignDefaults(browser, { baseURL, prefix, game, desi
     await navigate(`${url}/settings`);
     const links = await evaluate(`Array.from(document.querySelectorAll("header a")).map(a=>({href:a.getAttribute("href"),label:a.getAttribute("aria-label")}))`);
     const about = links.findIndex(a=>a.href.endsWith("/about"));
-    assert.equal(links[about+1].href,"https://discord.gg/vY4mE8exXB");
-    assert.equal(links[about+2].href,"https://patreon.com/nemasu");
-    assert.ok(links[about+3].href.endsWith("/settings"));
+    assert.ok(links[about+1].href.endsWith("/settings"));
     for (const width of [320,390,800,801,1000,1100,1101,1280,1281,1440]) {
       await call("Emulation.setDeviceMetricsOverride", {width,height:900,deviceScaleFactor:1,mobile:width<600});
       assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,`${locale} header at ${width}px`);

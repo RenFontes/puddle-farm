@@ -102,48 +102,4 @@ JOIN ranks r ON r.idx = ec.rank_idx;
 COMMIT;
 SQL
 
-leaderboard_json() {
-  local char_filter="$1"
-  $PSQL -tAc "
-    SELECT COALESCE(json_agg(e), '[]') FROM (
-      SELECT
-        row_number() over (order by pr.value desc) AS rank,
-        pr.id::text AS player_id,
-        p.name AS player_name,
-        pr.char_id,
-        pr.value AS rating
-      FROM player_ratings pr
-      JOIN players p ON p.id = pr.id
-      WHERE pr.id >= $ID_BASE $char_filter
-      ORDER BY pr.value DESC
-    ) e;
-  "
-}
-
-leaderboard_json "" | docker exec -i pf-redis redis-cli -x SET leaderboard_all > /dev/null
-
-for c in $(seq 0 $((NUM_CHARS - 1))); do
-  # Always write, even "[]" - a skipped SET would leave a stale key from a
-  # previous (larger) run pointing at players that no longer exist.
-  leaderboard_json "AND pr.char_id = $c" | docker exec -i pf-redis redis-cli -x SET "leaderboard_char_$c" > /dev/null
-done
-
-LEGEND_COUNT=20
-LEGEND_DR_OFFSET=10000000
-$PSQL -tAc "
-  SELECT COALESCE(json_agg(e), '[]') FROM (
-    SELECT
-      row_number() over (order by pr.value desc) AS rank,
-      pr.id::text AS player_id,
-      p.name AS player_name,
-      pr.char_id,
-      pr.value + $LEGEND_DR_OFFSET AS rating
-    FROM player_ratings pr
-    JOIN players p ON p.id = pr.id
-    WHERE pr.id >= $ID_BASE
-    ORDER BY pr.value DESC
-    LIMIT $LEGEND_COUNT
-  ) e;
-" | docker exec -i pf-redis redis-cli -x SET leaderboard_legend > /dev/null
-
-echo "Seeded $N players (id $((ID_BASE + 1))-$((ID_BASE + N))) across 19 rank tiers, top $LEGEND_COUNT marked as legend, 8 with a second character."
+echo "Seeded $N players (id $((ID_BASE + 1))-$((ID_BASE + N))) across 19 rank tiers, with 8 having a second character."

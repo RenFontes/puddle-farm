@@ -559,8 +559,17 @@ pub async fn get_replay_page(
     token: &str,
     index: usize,
 ) -> Result<Vec<responses::Replay>, ReplayPageError> {
+    get_replay_page_with_query(token, index, requests::ReplayQueryParams::default()).await
+}
+
+pub async fn get_replay_page_with_query(
+    token: &str,
+    index: usize,
+    params: requests::ReplayQueryParams,
+) -> Result<Vec<responses::Replay>, ReplayPageError> {
     debug!("Grabbing replays (page {index})");
-    let request_data = requests::generate_replay_request(index, REPLAYS_PER_PAGE, token);
+    let request_data =
+        requests::generate_replay_request_with_query(index, REPLAYS_PER_PAGE, token, params);
     let request_data = encrypt_data(&request_data);
 
     // One retry: a pooled connection can still be closed by the server at the
@@ -1200,5 +1209,95 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert_eq!(load_token_file(path, &mut cached_token).unwrap(), None);
         assert_eq!(cached_token, None);
+    }
+
+    /// Live check against the GGST servers. Needs the Steam desktop client
+    /// running and STEAM_ID / STEAM_HEX / PLAYER_ID in `.env`.
+    ///
+    /// `NEXUS_PLAYER` (optional) is a player name that is expected to appear
+    /// in the sample using the Nexus control type.
+    ///
+    ///     cargo test live_replay_control_types -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "requires the Steam client, .env credentials and the live GGST servers"]
+    async fn live_replay_control_types_are_mostly_classic() {
+        use crate::ggst_api::{get_replay_page, get_token};
+        use std::collections::BTreeMap;
+
+        let pages: usize = std::env::var("PAGES")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(8);
+        let token = get_token(true).await.expect("GGST login failed");
+
+        let mut counts: BTreeMap<i64, u64> = BTreeMap::new();
+        let mut sample_names: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        let mut newest = String::new();
+        let mut oldest = String::new();
+        let mut replays_seen = 0u64;
+
+        for page in 0..pages {
+            let replays = get_replay_page(&token, page)
+                .await
+                .unwrap_or_else(|error| panic!("page {page} failed: {error}"));
+            for replay in &replays {
+                replays_seen += 1;
+                if newest.is_empty() || replay.timestamp > newest {
+                    newest = replay.timestamp.clone();
+                }
+                if oldest.is_empty() || replay.timestamp < oldest {
+                    oldest = replay.timestamp.clone();
+                }
+                for (player, control) in [
+                    (&replay.player1, replay.player1_control_type),
+                    (&replay.player2, replay.player2_control_type),
+                ] {
+                    *counts.entry(control).or_default() += 1;
+                    sample_names
+                        .entry(player.name.to_lowercase())
+                        .or_default()
+                        .push(control);
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        }
+
+        let total: u64 = counts.values().sum();
+        println!("replays: {replays_seen} ({oldest} .. {newest}), player slots: {total}");
+        for (control, count) in &counts {
+            println!(
+                "control type {control}: {count} ({:.2}%)",
+                *count as f64 * 100.0 / total as f64
+            );
+        }
+
+        let mut nexus_players: Vec<(&String, usize)> = sample_names
+            .iter()
+            .map(|(name, controls)| (name, controls.iter().filter(|c| **c == 1).count()))
+            .filter(|(_, count)| *count > 0)
+            .collect();
+        nexus_players.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        println!("players using control type 1: {}", nexus_players.len());
+        for (name, count) in nexus_players.iter().take(15) {
+            println!("  {name}: {count}");
+        }
+
+        assert!(total > 0, "no replays returned");
+        let classic = counts.get(&0).copied().unwrap_or(0);
+        assert!(
+            classic as f64 / total as f64 >= 0.95,
+            "expected Classic (0) to dominate, got {counts:?}"
+        );
+        assert!(
+            counts.keys().all(|control| (0..=1).contains(control)),
+            "unexpected control type values: {counts:?}"
+        );
+
+        if let Ok(name) = std::env::var("NEXUS_PLAYER") {
+            let seen = sample_names.get(&name.to_lowercase());
+            println!("{name}: {seen:?}");
+            let seen = seen.unwrap_or_else(|| panic!("{name} not found in the sample"));
+            assert!(seen.contains(&1), "{name} never used control type 1: {seen:?}");
+        }
     }
 }

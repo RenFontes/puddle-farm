@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Full reset: recreate postgres/redis containers (and volumes) from scratch, re-run migrations.
+# Full reset: recreate the postgres container (and volume) from scratch, re-run migrations.
 # `down -v` is destructive - it drops the pgdata volume unconditionally, no confirmation.
-# The backend process holds stale DB/Redis connections after this runs - restart it afterward.
+# The backend process holds stale DB connections after this runs - restart it afterward.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE="docker compose -p puddle-farm-dev -f $REPO_ROOT/docker/docker-compose.dev.yml"
 
 $COMPOSE down -v
-$COMPOSE up -d postgres redis
+$COMPOSE up -d postgres
 
 echo "Waiting for Postgres to accept connections..."
 for i in $(seq 1 30); do
@@ -22,4 +22,4 @@ done
 
 $COMPOSE run --rm diesel migration run
 
-echo "Reset complete. Restart the backend process (stale DB/Redis connections)."
+echo "Reset complete. Restart the backend process (stale DB connections)."

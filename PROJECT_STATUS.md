@@ -1,43 +1,33 @@
-# Puddle Farm — resumen y estado
+﻿# Puddle Farm — resumen y estado
 
-> Documento de continuidad del proyecto. Actualizar la sección de estado y las decisiones cuando cambie el trabajo relevante. Última actualización: 2026-12-17.
+> Documento de continuidad del proyecto. Actualizarlo cuando cambie el trabajo relevante. Última actualización: 2026-12-17.
 
 ## Qué hace el proyecto
 
-Puddle Farm consulta los servicios de Guilty Gear STRIVE mediante un puller autenticado con Steam, guarda partidas y datos de jugadores y los ofrece por una API Rust/Axum a un sitio Next.js. El frontend no consulta Steam directamente. Actualmente el backend usa PostgreSQL como base de datos principal y Redis para snapshots, estadísticas calculadas y estado temporal.
+Puddle Farm consulta Guilty Gear STRIVE mediante un puller autenticado con Steam, guarda partidas y datos de jugadores en PostgreSQL y los expone mediante una API Rust/Axum para un frontend Next.js. El frontend nunca consulta Steam directamente.
 
-## Trabajo actual: controles Classic/Nexus
+## Estado actual
 
-- Los controles llegan en cada replay y se guardan por jugador y partida en `games`; también se conserva el último control observado por jugador y personaje en `player_ratings`.
-- Las API devuelven el control conocido y las insignias Classic/Nexus están integradas en las vistas ladder y classic, incluidos historial, perfil y rankings. Los valores desconocidos no muestran insignia.
-- La migración de esta funcionalidad quedó consolidada en una migración reversible.
-- El usuario decidió mantener esta implementación en su fork para alojarla allí, aunque el mantenedor del repositorio original expresó preferencia por no asociar el control al rating/rango.
+- Rama de trabajo: `feature/remove-redis`. Los cambios de esta tarea siguen sin commit ni push.
+- Redis se retiró como dependencia de ejecución y desarrollo; ya no hay configuración `REDIS_URL`, contenedor Redis ni módulo `src/imdb.rs`.
+- PostgreSQL es el único almacén del backend. Las estadísticas se calculan desde SQL al recibir cada solicitud y los rankings oficiales se guardan como snapshots en PostgreSQL.
+- Los conteos de jugadores por hora siguen guardándose en la tabla PostgreSQL `hourly_player_counts`; el puller los actualiza al arrancar y cada hora.
+- El puller actualiza los rankings globales y por personaje cada 24 horas, y Legend cada hora. `cargo run -- rankings` los actualiza manualmente.
+- Se añadió la migración `2026-12-17-130000_store_leaderboards_in_postgres` para guardar snapshots y su fecha; las publicaciones son transaccionales y mantienen los datos anteriores si falla una descarga.
 
-## Estado del repositorio
+## Consecuencias y seguimiento
 
-- Rama local: `feature/control-type-badges`, último commit confirmado `96732b4`.
-- El último estado remoto verificado puso tanto `fork/feature/control-type-badges` como `fork/master` en `96732b4`. No se verificó en esta actualización el estado actual del PR #63 contra el repositorio original.
-- La suite reportada antes de consolidar la migración fue de 61 pruebas aprobadas y 4 ignoradas. Después de esa consolidación solo se reportó `git diff --check`; no se volvió a ejecutar la suite.
-- El árbol de trabajo verificado tiene tres archivos modificados ajenos a esta tarea (`frontend/next-env.d.ts`, `frontend/package-lock.json`, `src/ggst_api.rs`) y cuatro archivos `.idea` sin seguimiento. Mantenerlos fuera de commits que no les correspondan.
-- En una ejecución local anterior se levantaron PostgreSQL y Redis con datos en `D:\puddle-data`, además del backend y frontend de desarrollo. No se comprobó en esta actualización si esos servicios siguen activos.
+- Popularidad, matchups, distribución y estadísticas globales se calculan desde PostgreSQL al recibir cada petición, con índices para los rangos de tiempo y agregados. Las consultas del jugador obtienen todos sus personajes en pocas consultas en vez de repetir consultas por personaje.
+- Los rankings globales y por personaje se guardan como snapshots transaccionales en PostgreSQL. La descarga global se limita a las primeras 1.000 entradas, que es el máximo que muestra la paginación del frontend; así se evita recorrer decenas de miles de entradas y provocar rechazos de ArcSys.
+- `/api/top`, `/api/top_legend` y `/api/top_char/:char` leen los snapshots desde PostgreSQL; el perfil del jugador recupera `top_global`, `top_char` e `is_legend` desde las tablas de rankings y el historial marca leyendas desde PostgreSQL.
+- La salud de ingesta usa la tabla PostgreSQL `ingestion_heartbeat`, que el puller actualiza tras cada ciclo correcto (como antes hacía la clave de Redis). El límite de sincronización de rating sigue activo en memoria (una vez por minuto y jugador).
+- La rama sigue sin commit ni push. La base local se comprobó activa y contiene 33.284 partidas y 5.172 jugadores.
+- La migración `2026-12-17-130000_store_leaderboards_in_postgres` y la migración adicional `2026-12-17-150000_optimize_queries_and_pull_heartbeat` están aplicadas en la base local. `cargo test` pasa 60 pruebas (3 ignoradas que requieren servicios externos). El backend (puerto 8001) y el frontend (puerto 3000) quedaron levantados.
+- Para actualizar rankings manualmente: `cargo run -- rankings` (o `rankings-global` / `rankings-legend`). Si ArcSys rechaza la sesión con status 3, borra `token.txt` con Steam abierto y vuelve a ejecutar el comando para generar una sesión nueva.
+- Se añadió `cargo run -- backfill-replays <start_page> <pages>` para recuperar replays recientes que el puller no alcanzó a guardar. Usa la misma ingesta pero sin sobrescribir nombres actuales ni ratings más nuevos, pausa entre páginas y se detiene cuando el catálogo termina. El endpoint de replays de ArcSys actualmente solo sirve las páginas 0–99 (12.700 replays, ~la última hora); no permite recuperar el histórico antiguo de puddle.farm.
 
-## Redis: qué hace y opciones
+## Controles Classic/Nexus
 
-Redis no es la fuente canónica de partidas, pero tampoco es solo una caché descartable. El puller publica los rankings globales, por personaje y Legend; conserva marcas de actualización y backoff para reintentos; los trabajos de estadísticas publican contadores, popularidad, matchups y distribución; además se usa para el heartbeat del puller y el límite temporal de sincronización de rating. Varios endpoints leen esos valores.
-
-### Opciones recomendadas
-
-1. **Conservar Redis.** Es la opción de menor riesgo y requiere menos cambios. Conviene si el hosting ya ofrece Redis o si sus datos de memoria resultan pequeños; aquí no se midió el consumo real del servidor.
-2. **Quitar Redis y usar PostgreSQL como único almacén.** Es una opción razonable para un servidor sencillo que ya necesita PostgreSQL. El trabajo es de tamaño medio: persistir snapshots y marcas en tablas, guardar las estadísticas calculadas en PostgreSQL, reemplazar el límite temporal y el heartbeat, y mantener publicaciones atómicas para que un fallo al actualizar no borre un ranking válido. Es preferible conservar los cálculos periódicos y no recalcular estadísticas pesadas en cada petición.
-3. **Añadir SQLite solo como reemplazo de Redis.** No es recomendable: dejaría dos bases de datos (PostgreSQL y SQLite) y no eliminaría la complejidad de operar PostgreSQL. SQLite no ofrece por sí mismo la semántica de Redis; habría que implementar expiración, coordinación y actualizaciones en transacciones.
-4. **Reemplazar también PostgreSQL por SQLite.** Sería un proyecto mucho mayor y no parece justificado por el tamaño del sitio. El código usa `AsyncPgConnection`, Diesel con backend PostgreSQL, bloqueos advisory y SQL específico de PostgreSQL (por ejemplo, `generate_series`, intervalos y tipos `TIMESTAMPTZ`/`BYTEA`). Además, la ingesta y los jobs concurrentes tendrían que adaptarse al modelo de escritura de SQLite.
-
-**Recomendación actual:** si el objetivo es reducir servicios en el servidor compartido, evaluar primero quitar Redis y trasladar el estado compartido que hoy guarda a PostgreSQL; conservar PostgreSQL y los trabajos periódicos. Antes de decidir, medir el consumo de memoria real de Redis y el uso de CPU/consultas de PostgreSQL en el servidor destino. No se ha implementado todavía ningún cambio para eliminar Redis.
-
-## Archivos clave para el trabajo con Redis
-
-- `src/main.rs`: estado y pools, creación de conexiones, endpoints de rankings/estadísticas y health check.
-- `src/imdb.rs`: lectura y escritura de valores, estadísticas, snapshots, heartbeat y rate limit.
-- `src/pull.rs`: sincronización y publicación de rankings, marcas de actualización y backoff.
-- `src/stats.rs`: trabajos horarios/diarios; calculan datos desde PostgreSQL y publican resultados en Redis.
-- `Cargo.toml`, `README.md`, `docker/docker-compose.dev.yml` y `systemd/`: dependencias e instrucciones de ejecución/despliegue.
+- Los controles se guardan por jugador y partida en `games`; también se conserva el último control observado por jugador y personaje en `player_ratings`.
+- Los valores conocidos se exponen en la API y las insignias están integradas en las vistas ladder y classic. Los valores desconocidos no muestran insignia.
+- El usuario mantiene esta funcionalidad en su fork para alojarla allí.

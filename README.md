@@ -10,7 +10,6 @@ It is currently being hosted at [Puddle.farm](https://puddle.farm)
 ### Requirements
 - Rust (cargo)
 - Postgres
-- Redis
 - Node.js
 - Steam
 
@@ -19,7 +18,7 @@ It is currently being hosted at [Puddle.farm](https://puddle.farm)
 - Sqlite3 => Postgres with Diesel ORM
 - Handlebars (the templated frontend) => React
 - Tracks official rating.
-- Redis for temporary data.
+- PostgreSQL for application data and statistics.
 
 
 ## Getting Started
@@ -37,11 +36,6 @@ A postgresql server needs to be available, set the DATABASE_URL in your .env fil
 
 eg. `DATABASE_URL="postgresql://user:password@localhost/puddle_farm"`
 
-#### Redis
-A Redis server also needs to be running. Set REDIS_URL:
-
-eg. `REDIS_URL="tcp://localhost:11211"`
-
 #### Diesel
 Install diesel_cli, and create the database:
 ```
@@ -52,34 +46,56 @@ diesel --database-url "${DATABASE_URL}" migration run
 
 `cargo run` to start the server.
 
-`cargo run pull` polls replays every two minutes, refreshes leaderboards, and
-schedules hourly and daily statistics. Run the API and puller from the same
-directory so the API can read the session in `token.txt`. Start the Steam desktop
-client before starting the puller. To retry a paused session after maintenance,
-touch `token.txt`. Remove it to have the puller obtain a new session from Steam.
+`cargo run pull` polls replays every two minutes and updates stored games and
+ratings. It also refreshes hourly player-count history and stores official global,
+character, and Legend leaderboard snapshots in PostgreSQL (daily for global and
+character rankings, hourly for Legend). Statistics such as popularity and
+matchups are calculated from PostgreSQL when requested. Run the API and puller
+from the same directory so the API and puller can read the session in
+`token.txt`. Start the Steam desktop client before starting the puller. To retry
+a paused session after maintenance, touch `token.txt`. Remove it to have the
+puller obtain a new session from Steam.
+
+To refresh all leaderboard snapshots once without starting the continuous
+puller, run `cargo run -- rankings` while Steam is running and logged in. The
+command reuses `token.txt` or obtains a session from Steam if the file is absent.
+To refresh only the global leaderboard, run `cargo run -- rankings-global`.
+To refresh only the Legend leaderboard, run `cargo run -- rankings-legend`.
 
 #### Development database (Docker, optional)
 
 Requires [Docker](https://www.docker.com/) with Compose. If you don't want to
-install Postgres/Redis locally, `docker/docker-compose.dev.yml` provides both,
-plus a disposable `diesel_cli` container for running migrations (useful on
+install Postgres locally, `docker/docker-compose.dev.yml` provides it, plus a
+disposable `diesel_cli` container for running migrations (useful on
 Windows, where linking `diesel_cli` against `libpq` can be a hassle):
 
 ```
-docker compose -p puddle-farm-dev -f docker/docker-compose.dev.yml up -d postgres redis
+docker compose -p puddle-farm-dev -f docker/docker-compose.dev.yml up -d postgres
 docker compose -p puddle-farm-dev -f docker/docker-compose.dev.yml run --rm diesel migration run
 ```
 
 Or use `scripts/seed/reset.sh` to do both from scratch (drops any existing
 data/volumes first).
 
-To populate the database with dummy data (players, ratings, matches, rankings)
-so the frontend has something to render without running `cargo run pull`, see
+To populate the database with dummy data (players, ratings, and matches) so the
+frontend has something to render without running `cargo run pull`, see
 `scripts/seed/README.md`.
 
-`cargo run hourly` and `cargo run daily` run the corresponding database-only
-statistics job once. `cargo run -- backfill-hourly-players <days>` repairs
-historical hourly player counts.
+`cargo run hourly` refreshes the current hourly player-count history once.
+`cargo run -- backfill-hourly-players <days>` repairs historical hourly player
+counts.
+
+To backfill older ranked replays from the catalog, run
+`cargo run -- backfill-replays <start_page> <pages>` with Steam running. Page 0
+is the newest replay page and each page holds 127 replays, so pass a start page
+beyond the pages the puller already covers to fetch older history. The command
+adds missing games without overwriting current player names or latest ratings,
+pauses between pages, and can be resumed by running the next range. ArcSys
+currently serves pages 0–99 (12,700 recent replays, roughly the most recent
+hour); the command stops cleanly when the server reports the end of the
+catalog. After backfilling games, run `backfill-hourly-players <days>` if the
+hourly player chart should include the recovered period. `/api/stats`, `/api/popularity`, `/api/matchups`, and `/api/distribution`
+query PostgreSQL directly; there is no daily statistics job.
 
 #### Player API
 

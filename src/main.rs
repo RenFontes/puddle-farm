@@ -4,7 +4,7 @@ use axum::http::Method;
 use axum::{extract::State, http::StatusCode, response::Json, routing::get, Router};
 use bb8::PooledConnection;
 use diesel_async::{pooled_connection::AsyncDieselConnectionManager, AsyncPgConnection};
-use handlers::common::{Pagination, TagResponse};
+use handlers::common::TagResponse;
 use models::Player;
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -18,20 +18,15 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::layer::SubscriberExt;
 //use diesel::query_dsl::positional_order_dsl::{OrderColumn, PositionalOrderDsl, IntoOrderColumn};
 
-use bb8_redis::{bb8, RedisConnectionManager};
-
 use crate::models::PlayerRating;
 
 type Pool = bb8::Pool<AsyncDieselConnectionManager<AsyncPgConnection>>;
-type RedisPool = bb8::Pool<RedisConnectionManager>;
 
 type Connection<'a> = PooledConnection<'a, AsyncDieselConnectionManager<AsyncPgConnection>>;
-type RedisConnection<'a> = PooledConnection<'a, RedisConnectionManager>;
 
 #[derive(Clone)]
 struct AppState {
     db_pool: Pool,
-    redis_pool: RedisPool,
 }
 
 mod alias_history;
@@ -39,7 +34,6 @@ mod db;
 mod ggst_api;
 mod handlers;
 mod hourly_players;
-mod imdb;
 mod models;
 mod pull;
 mod requests;
@@ -94,43 +88,16 @@ async fn player(
     let (
         player_char,
         match_counts,
-        mut top_chars,
+        top_chars,
         top_defeated,
         top_rating,
-        mut top_global,
+        top_global,
         tags,
+        legend_keys,
     ) = match db::get_player_response_data(id, &mut db).await {
             Ok(response) => response,
             Err(e) => return Err((StatusCode::NOT_FOUND, e)),
         };
-
-    let mut redis = pools.redis_pool.get().await.unwrap();
-    let legend_keys = get_legend_keys(&mut redis).await;
-
-    let leaderboard: Vec<responses::LeaderboardEntry> = read_leaderboard(&mut redis, "leaderboard_all")
-        .await
-        .unwrap_or_else(|_| vec![]);
-
-    let player_id_str = id.to_string();
-
-    if !leaderboard.is_empty() {
-        // top_global: best rank across all chars
-        if let Some(entry) = leaderboard.iter()
-            .filter(|e| e.player_id == player_id_str)
-            .min_by_key(|e| e.rank)
-        {
-            top_global = entry.rank as i32;
-        }
-    }
-
-    // top_chars: position within each character's specific leaderboard
-    for (_, rating) in &player_char {
-        let key = format!("leaderboard_char_{}", rating.char_id);
-        let char_leaderboard = read_leaderboard(&mut redis, &key).await.unwrap_or_else(|_| vec![]);
-        if let Some(pos) = char_leaderboard.iter().position(|e| e.player_id == player_id_str) {
-            top_chars.insert(rating.char_id, (pos + 1) as i32);
-        }
-    }
 
     match handlers::player::handle_get_player(
         player_char,
@@ -183,170 +150,92 @@ async fn player_history(
         Ok(tags) => tags,
         Err(_) => HashMap::new(),
     };
+    let legend_keys = db::get_legend_keys(&mut db).await.unwrap_or_default();
 
-    let mut redis = pools.redis_pool.get().await.unwrap();
-    let legend_keys = get_legend_keys(&mut redis).await;
-
-    match handlers::player_history::handle_get_player_history(player_id, games, player_tags, legend_keys).await {
+    match handlers::player_history::handle_get_player_history(
+        player_id,
+        games,
+        player_tags,
+        legend_keys,
+    )
+    .await
+    {
         Ok(response) => Ok(Json(response)),
         Err(e) => Err((StatusCode::NOT_FOUND, e)),
     }
 }
 
-async fn get_legend_keys(redis: &mut crate::RedisConnection<'_>) -> HashSet<(i64, i64)> {
-    use bb8_redis::redis;
-    let data: Result<String, redis::RedisError> = redis::cmd("GET")
-        .arg("leaderboard_legend")
-        .query_async(&mut **redis)
-        .await;
-    match data {
-        Ok(json) => {
-            let entries: Vec<responses::LeaderboardEntry> =
-                serde_json::from_str(&json).unwrap_or_default();
-            entries
-                .iter()
-                .filter_map(|e| e.player_id.parse::<i64>().ok().map(|id| (id, e.char_id)))
-                .collect()
-        }
-        Err(_) => HashSet::new(),
-    }
+#[derive(Deserialize, Default)]
+struct RankingParams {
+    count: Option<i64>,
+    offset: Option<i64>,
 }
 
-fn build_rank_response(
-    entries: &[responses::LeaderboardEntry],
-    legend_keys: &HashSet<(i64, i64)>,
-    player_tags: &HashMap<i64, Vec<(String, String)>>,
-    controls: &HashMap<(i64, i16), Option<i16>>,
-    offset: usize,
-    count: usize,
-) -> handlers::top::RankResponse {
-    use handlers::top::{PlayerRankResponse, RankResponse, TagResponse};
-    let ranks = entries
-        .iter()
-        .skip(offset)
-        .take(count)
-        .map(|e| {
-            let id = e.player_id.parse::<i64>().unwrap_or(0);
-            let tags = player_tags.get(&id).map(|t| {
-                t.iter().map(|(tag, style)| TagResponse {
-                    tag: tag.clone(),
-                    style: style.clone(),
-                }).collect()
-            }).unwrap_or_default();
-            PlayerRankResponse {
-                rank: e.rank,
-                id,
-                name: e.player_name.clone(),
-                rating: e.rating,
-                char_short: CHAR_NAMES[e.char_id as usize].0.to_string(),
-                char_long: CHAR_NAMES[e.char_id as usize].1.to_string(),
-                is_legend: legend_keys.contains(&(id, e.char_id)),
-                control: controls
-                    .get(&(id, e.char_id as i16))
-                    .copied()
-                    .flatten()
-                    .map(|control| handlers::player::control_label(Some(control)))
-                    .unwrap_or("Unknown")
-                    .to_string(),
-                tags,
-            }
-        })
-        .collect();
-    RankResponse { ranks, last_update: None }
-}
-
-async fn read_leaderboard(
-    redis: &mut crate::RedisConnection<'_>,
-    key: &str,
-) -> Result<Vec<responses::LeaderboardEntry>, (StatusCode, String)> {
-    use bb8_redis::redis;
-    let data: Result<String, redis::RedisError> = redis::cmd("GET")
-        .arg(key)
-        .query_async(&mut **redis)
-        .await;
-    match data {
-        Ok(json) => serde_json::from_str(&json)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
-        Err(_) => Err((StatusCode::SERVICE_UNAVAILABLE, "Leaderboard not yet available".to_string())),
+fn ranking_pagination(params: RankingParams) -> Result<(i64, i64), (StatusCode, String)> {
+    let count = params.count.unwrap_or(100);
+    let offset = params.offset.unwrap_or(0);
+    if count <= 0 || offset < 0 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "count must be positive and offset must not be negative".to_owned(),
+        ));
     }
+    Ok((count.min(1000), offset))
 }
 
 async fn top_legend(
     State(pools): State<AppState>,
-    Query(pagination): Query<Pagination>,
+    Query(params): Query<RankingParams>,
 ) -> Result<Json<handlers::top::RankResponse>, (StatusCode, String)> {
-    let mut redis = pools.redis_pool.get().await.unwrap();
-    let entries = read_leaderboard(&mut redis, "leaderboard_legend").await?;
-    let legend_keys: HashSet<(i64, i64)> = entries
-        .iter()
-        .filter_map(|e| e.player_id.parse::<i64>().ok().map(|id| (id, e.char_id)))
-        .collect();
-    let count = pagination.count.unwrap_or(100);
-    let offset = pagination.offset.unwrap_or(0);
-    let player_ids: HashSet<i64> = entries.iter().skip(offset).take(count)
-        .filter_map(|e| e.player_id.parse::<i64>().ok()).collect();
-    let last_update = imdb::get_last_update(&mut redis, "last_update_legend")
+    let (count, offset) = ranking_pagination(params)?;
+    let mut db = pools
+        .db_pool
+        .get()
         .await
-        .ok()
-        .flatten();
-    let mut db = pools.db_pool.get().await.unwrap();
-    let controls = db::get_latest_controls(player_ids.clone(), &mut db).await.unwrap_or_default();
-    let player_tags = db::get_tags_from_player_list(player_ids, &mut db).await.unwrap_or_default();
-    let mut response = build_rank_response(&entries, &legend_keys, &player_tags, &controls, offset, count);
-    response.last_update = last_update;
-    Ok(Json(response))
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    db::get_leaderboard("legend", -1, count, offset, &mut db)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
 }
 
 async fn top(
     State(pools): State<AppState>,
-    Query(pagination): Query<Pagination>,
+    Query(params): Query<RankingParams>,
 ) -> Result<Json<handlers::top::RankResponse>, (StatusCode, String)> {
-    let mut redis = pools.redis_pool.get().await.unwrap();
-    let entries = read_leaderboard(&mut redis, "leaderboard_all").await?;
-    let legend_keys = get_legend_keys(&mut redis).await;
-    let last_update = imdb::get_last_update(&mut redis, "last_update_leaderboards")
+    let (count, offset) = ranking_pagination(params)?;
+    let mut db = pools
+        .db_pool
+        .get()
         .await
-        .ok()
-        .flatten();
-    let count = pagination.count.unwrap_or(100);
-    let offset = pagination.offset.unwrap_or(0);
-    let player_ids: HashSet<i64> = entries.iter().skip(offset).take(count)
-        .filter_map(|e| e.player_id.parse::<i64>().ok()).collect();
-    let mut db = pools.db_pool.get().await.unwrap();
-    let controls = db::get_latest_controls(player_ids.clone(), &mut db).await.unwrap_or_default();
-    let player_tags = db::get_tags_from_player_list(player_ids, &mut db).await.unwrap_or_default();
-    let mut response = build_rank_response(&entries, &legend_keys, &player_tags, &controls, offset, count);
-    response.last_update = last_update;
-    Ok(Json(response))
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    db::get_leaderboard("global", -1, count, offset, &mut db)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
 }
 
 async fn top_char(
     State(pools): State<AppState>,
     Path(char_id): Path<String>,
-    Query(pagination): Query<Pagination>,
+    Query(params): Query<RankingParams>,
 ) -> Result<Json<handlers::top::RankResponse>, (StatusCode, String)> {
-    let char_idx = match CHAR_NAMES.iter().position(|(c, _)| *c == char_id) {
-        Some(id) => id as i64,
-        None => return Err((StatusCode::NOT_FOUND, "Character not found".to_string())),
+    let Some(char_id) = CHAR_NAMES
+        .iter()
+        .position(|(short, _)| *short == char_id)
+    else {
+        return Err((StatusCode::NOT_FOUND, "Character not found".to_string()));
     };
-    let mut redis = pools.redis_pool.get().await.unwrap();
-    let key = format!("leaderboard_char_{}", char_idx);
-    let entries = read_leaderboard(&mut redis, &key).await?;
-    let legend_keys = get_legend_keys(&mut redis).await;
-    let last_update = imdb::get_last_update(&mut redis, "last_update_leaderboards")
+    let (count, offset) = ranking_pagination(params)?;
+    let mut db = pools
+        .db_pool
+        .get()
         .await
-        .ok()
-        .flatten();
-    let count = pagination.count.unwrap_or(100);
-    let offset = pagination.offset.unwrap_or(0);
-    let player_ids: HashSet<i64> = entries.iter().skip(offset).take(count)
-        .filter_map(|e| e.player_id.parse::<i64>().ok()).collect();
-    let mut db = pools.db_pool.get().await.unwrap();
-    let controls = db::get_latest_controls(player_ids.clone(), &mut db).await.unwrap_or_default();
-    let player_tags = db::get_tags_from_player_list(player_ids, &mut db).await.unwrap_or_default();
-    let mut response = build_rank_response(&entries, &legend_keys, &player_tags, &controls, offset, count);
-    response.last_update = last_update;
-    Ok(Json(response))
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    db::get_leaderboard("character", char_id as i16, count, offset, &mut db)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
 }
 
 async fn characters() -> Result<Json<Vec<(&'static str, &'static str)>>, (StatusCode, String)> {
@@ -372,6 +261,28 @@ async fn player_search(
     }
 }
 
+fn claim_rating_sync(player_id: i64) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    static LAST_SYNC: OnceLock<Mutex<HashMap<i64, Instant>>> = OnceLock::new();
+    let mut requests = LAST_SYNC
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap();
+    let now = Instant::now();
+    let allowed = requests
+        .get(&player_id)
+        .is_none_or(|last| now.duration_since(*last) >= Duration::from_secs(60));
+    if allowed {
+        if requests.len() >= 1024 {
+            requests.retain(|_, last| now.duration_since(*last) < Duration::from_secs(60));
+        }
+        requests.insert(player_id, now);
+    }
+    allowed
+}
+
 async fn rating_sync (
     State(pools): State<AppState>,
     Path(player_id): Path<i64>,
@@ -383,24 +294,12 @@ async fn rating_sync (
         ));
     }
 
-    let mut redis = pools.redis_pool.get().await.unwrap();
-
-    // Check if player has synced in the last 60 seconds
-    match imdb::check_rating_sync_rate_limit(player_id, &mut redis).await {
-        Ok(true) => {
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                "Rating sync is limited to once per minute".to_string(),
-            ));
-        },
-        Ok(false) => {}, // Not rate limited, proceed
-        Err(_) => {
-            // Allow on error (logged in imdb function)
-        }
+    if !claim_rating_sync(player_id) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "Rating sync is limited to once per minute".to_string(),
+        ));
     }
-
-    // Set rate limit key with 60 second expiry
-    let _ = imdb::set_rating_sync_rate_limit(player_id, &mut redis).await;
 
     let mut db = pools.db_pool.get().await.unwrap();
 
@@ -513,6 +412,21 @@ async fn ratings(
     Ok(Json(ratings))
 }
 
+#[derive(Serialize)]
+struct MatchupCharResponse {
+    char_name: String,
+    char_short: String,
+    matchups: Vec<MatchupEntry>,
+}
+
+#[derive(Serialize)]
+struct MatchupEntry {
+    char_name: String,
+    char_short: String,
+    wins: i64,
+    total_games: i64,
+}
+
 async fn player_matchups(
     State(pools): State<AppState>,
     Path((player_id, char_id, duration)): Path<(i64, String, i32)>,
@@ -591,16 +505,14 @@ async fn hourly_players(
 }
 
 async fn stats(State(pools): State<AppState>) -> Result<Json<StatsResponse>, (StatusCode, String)> {
-    let mut redis = pools.redis_pool.get().await.unwrap();
+    let mut db = pools.db_pool.get().await.map_err(|error| {
+        (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+    })?;
+    let stats = crate::stats::get_stats(&mut db)
+        .await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
 
-    let stats = match imdb::get_stats(&mut redis).await {
-        Ok(stats) => stats,
-        Err(e) => {
-            return Err((StatusCode::NOT_FOUND, e));
-        }
-    };
-
-    let imdb::Stats {
+    let crate::stats::Stats {
         timestamp,
         total_games,
         one_month_games,
@@ -645,14 +557,12 @@ struct PopularityResult {
 async fn popularity(
     State(pools): State<AppState>,
 ) -> Result<Json<PopularityResult>, (StatusCode, String)> {
-    let mut redis = pools.redis_pool.get().await.unwrap();
-
-    let results = match imdb::get_popularity(&mut redis).await {
-        Ok(results) => results,
-        Err(e) => {
-            return Err((StatusCode::NOT_FOUND, e));
-        }
-    };
+    let mut db = pools.db_pool.get().await.map_err(|error| {
+        (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+    })?;
+    let results = crate::stats::get_popularity(&mut db)
+        .await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
 
     Ok(Json(PopularityResult {
         per_player: results
@@ -677,96 +587,16 @@ async fn popularity(
     }))
 }
 
-#[derive(Serialize)]
-struct MatchupResponse {
-    last_update: String,
-    data_all: Vec<MatchupCharResponse>,
-    data_vanq: Vec<MatchupCharResponse>,
-}
-#[derive(Serialize)]
-struct MatchupCharResponse {
-    char_name: String,
-    char_short: String,
-    matchups: Vec<MatchupEntry>, //Wins, Total Games
-}
-
-#[derive(Serialize)]
-struct MatchupEntry {
-    char_name: String,
-    char_short: String,
-    wins: i64,
-    total_games: i64,
-}
-
 async fn matchups(
     State(pools): State<AppState>,
-) -> Result<Json<MatchupResponse>, (StatusCode, String)> {
-    let mut redis = pools.redis_pool.get().await.unwrap();
-
-    let matchups = match imdb::get_matchups(&mut redis).await {
-        Ok(matchups) => matchups,
-        Err(e) => {
-            return Err((StatusCode::NOT_FOUND, e));
-        }
-    };
-
-    let data_all = match matchups.matchups.get("matchup") {
-        Some(data) => data,
-        None => {
-            return Err((StatusCode::NOT_FOUND, "Matchup not found".to_string()));
-        }
-    };
-
-    let data_vanq = match matchups.matchups.get("matchup_vanq") {
-        Some(data) => data,
-        None => {
-            return Err((StatusCode::NOT_FOUND, "Matchup vanq not found".to_string()));
-        }
-    };
-
-    let last_update = matchups.last_update;
-
-    let data_all: Vec<MatchupCharResponse> = data_all
-        .iter()
-        .map(|m| MatchupCharResponse {
-            char_name: m.char_name.clone(),
-            char_short: m.char_short.clone(),
-            matchups: m
-                .matchups
-                .iter()
-                .map(|entry| MatchupEntry {
-                    char_name: entry.char_name.clone(),
-                    char_short: entry.char_short.clone(),
-                    wins: entry.wins,
-                    total_games: entry.total_games,
-                })
-                .collect(),
-        })
-        .collect();
-
-    let data_vanq: Vec<MatchupCharResponse> = data_vanq
-        .iter()
-        .map(|m| MatchupCharResponse {
-            char_name: m.char_name.clone(),
-            char_short: m.char_short.clone(),
-            matchups: m
-                .matchups
-                .iter()
-                .map(|entry| MatchupEntry {
-                    char_name: entry.char_name.clone(),
-                    char_short: entry.char_short.clone(),
-                    wins: entry.wins,
-                    total_games: entry.total_games,
-                })
-                .collect(),
-        })
-        .collect();
-
-    Ok(Json(MatchupResponse {
-        last_update,
-        data_all,
-        data_vanq,
-    }))
+) -> Result<Json<crate::stats::MatchupsResponse>, (StatusCode, String)> {
+    let mut db = pools.db_pool.get().await.map_err(|error| {
+        (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+    })?;
+    let results = crate::stats::get_matchups(&mut db)
+        .await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    Ok(Json(results))
 }
 
 #[derive(Serialize)]
@@ -821,28 +651,21 @@ async fn supporters(
 #[derive(Serialize)]
 struct DistributionResponse {
     timestamp: String,
-    data: DistributionEntry,
-}
-#[derive(Serialize)]
-struct DistributionEntry {
-    one_month_players: i64,
-    distribution_rating: Vec<crate::stats::DistributionResult>,
+    data: crate::stats::DistributionEntry,
 }
 async fn distribution(
     State(pools): State<AppState>,
 ) -> Result<Json<DistributionResponse>, (StatusCode, String)> {
-    let mut redis = pools.redis_pool.get().await.unwrap();
-
-    let (ts, distrubition_entry) = match imdb::get_distribution(&mut redis).await {
-        Ok(data) => data,
-        Err(e) => {
-            return Err((StatusCode::NOT_FOUND, e));
-        }
-    };
+    let mut db = pools.db_pool.get().await.map_err(|error| {
+        (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+    })?;
+    let data = crate::stats::get_distribution(&mut db)
+        .await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
 
     Ok(Json(DistributionResponse {
-        timestamp: ts,
-        data: distrubition_entry,
+        timestamp: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        data,
     }))
 }
 
@@ -876,95 +699,14 @@ mod ingestion_health_tests {
     }
 }
 
-#[cfg(test)]
-mod rank_response_tests {
-    use super::build_rank_response;
-    use crate::responses::LeaderboardEntry;
-    use std::collections::{HashMap, HashSet};
-
-    fn entry(rank: i64, player_id: i64, char_id: i64) -> LeaderboardEntry {
-        LeaderboardEntry {
-            rank,
-            player_id: player_id.to_string(),
-            player_name: format!("player{player_id}"),
-            char_id,
-            rating: 1000,
-        }
-    }
-
-    #[test]
-    fn rank_response_maps_control_per_player_and_character() {
-        let entries = vec![entry(1, 10, 0), entry(2, 11, 0), entry(3, 10, 1), entry(4, 12, 0)];
-        let mut controls = HashMap::new();
-        controls.insert((10, 0), Some(1i16));
-        controls.insert((11, 0), Some(0i16));
-        controls.insert((10, 1), Some(0i16));
-        controls.insert((12, 0), Some(9i16));
-
-        let response = build_rank_response(
-            &entries,
-            &HashSet::new(),
-            &HashMap::new(),
-            &controls,
-            0,
-            100,
-        );
-
-        let labels: Vec<&str> = response.ranks.iter().map(|r| r.control.as_str()).collect();
-        assert_eq!(labels, ["Nexus", "Classic", "Classic", "Unknown"]);
-    }
-
-    #[test]
-    fn rank_response_without_stored_control_is_unknown() {
-        let entries = vec![entry(1, 10, 0), entry(2, 11, 0)];
-        let mut controls = HashMap::new();
-        controls.insert((10, 0), None);
-
-        let response = build_rank_response(
-            &entries,
-            &HashSet::new(),
-            &HashMap::new(),
-            &controls,
-            0,
-            100,
-        );
-
-        assert_eq!(response.ranks[0].control, "Unknown");
-        assert_eq!(response.ranks[1].control, "Unknown");
-    }
-
-    #[test]
-    fn rank_response_applies_offset_and_count_before_mapping_control() {
-        let entries = vec![entry(1, 10, 0), entry(2, 11, 0), entry(3, 12, 0)];
-        let mut controls = HashMap::new();
-        controls.insert((11, 0), Some(1i16));
-
-        let response = build_rank_response(
-            &entries,
-            &HashSet::new(),
-            &HashMap::new(),
-            &controls,
-            1,
-            1,
-        );
-
-        assert_eq!(response.ranks.len(), 1);
-        assert_eq!(response.ranks[0].id, 11);
-        assert_eq!(response.ranks[0].control, "Nexus");
-    }
-}
-
 async fn ingestion_health(State(pools): State<AppState>) -> Result<String, (StatusCode, String)> {
-    let mut redis = pools.redis_pool.get().await.map_err(|error| {
+    let mut db = pools.db_pool.get().await.map_err(|error| {
         tracing::warn!(error = %error, "could not check GGST ingestion health");
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            INGESTION_UNHEALTHY_MESSAGE.to_string(),
-        )
+        (StatusCode::SERVICE_UNAVAILABLE, INGESTION_UNHEALTHY_MESSAGE.to_string())
     })?;
     let now = chrono::Utc::now().timestamp();
 
-    let last_successful_pull = imdb::get_last_successful_replay_pull(&mut redis)
+    let last_successful_pull = db::get_last_successful_pull(&mut db)
         .await
         .map_err(|error| {
             tracing::warn!(error = %error, "could not read GGST ingestion heartbeat");
@@ -972,7 +714,9 @@ async fn ingestion_health(State(pools): State<AppState>) -> Result<String, (Stat
                 StatusCode::SERVICE_UNAVAILABLE,
                 INGESTION_UNHEALTHY_MESSAGE.to_string(),
             )
-        })?;
+        })?
+        .map(|timestamp| timestamp.timestamp())
+        .unwrap_or(0);
 
     if replay_pull_is_stale(now, last_successful_pull) {
         return Err((
@@ -1073,20 +817,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     //Postgres
     let pool = bb8::Pool::builder().build(config).await?;
 
-    //Redis
-    let manager =
-        RedisConnectionManager::new(std::env::var("REDIS_URL").expect("REDIS_URL")).unwrap();
-    let redis_pool = bb8::Pool::builder().build(manager).await.unwrap();
-
-    let state = AppState {
-        db_pool: pool,
-        redis_pool,
-    };
-
-    {
-        let mut redis = state.redis_pool.get().await?;
-        imdb::seed_leaderboard_timestamps(&mut redis).await?;
-    }
+    let state = AppState { db_pool: pool };
 
     match command {
         //This runs the timed jobs: grab replay, update ratings, update ranking, etc.
@@ -1103,16 +834,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             //Postgres - reduce max size to 4
             let pool = bb8::Pool::builder().max_size(4).build(config).await?;
 
-            //Redis
-            let manager =
-                RedisConnectionManager::new(std::env::var("REDIS_URL").expect("REDIS_URL"))
-                    .unwrap();
-            let redis_pool = bb8::Pool::builder().build(manager).await.unwrap();
-
-            let state = AppState {
-                db_pool: pool,
-                redis_pool,
-            };
+            let state = AppState { db_pool: pool };
 
             pull::pull_and_update_continuous(state).await;
         }
@@ -1120,13 +842,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             tracing_subscriber::fmt()
                 .with_max_level(tracing::Level::INFO)
                 .init();
-            stats::run(state, stats::StatsJob::Hourly).await?;
+            let mut connection = state.db_pool.get().await?;
+            hourly_players::update_recent(&mut connection).await?;
         }
         Some("daily") => {
-            tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::INFO)
-                .init();
-            stats::run(state, stats::StatsJob::Daily).await?;
+            return Err("Daily statistics are calculated directly from PostgreSQL; no job is needed".into());
         }
         Some("backfill-hourly-players") => {
             tracing_subscriber::fmt()
@@ -1138,6 +858,125 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .parse::<i64>()?;
             let mut connection = state.db_pool.get().await?;
             hourly_players::backfill(&mut connection, days).await?;
+        }
+        Some("replay-probe") => {
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .init();
+            let page = args.get(1).map(|value| value.parse::<usize>()).transpose()?.unwrap_or(0);
+            let mut params = requests::ReplayQueryParams::default();
+            if let Some(value) = args.get(2) {
+                params.char_1 = value.parse()?;
+            }
+            if let Some(value) = args.get(3) {
+                params.char_2 = value.parse()?;
+            }
+            if let Some(value) = args.get(4) {
+                params.min_rank = value.parse()?;
+            }
+            if let Some(value) = args.get(5) {
+                params.max_rank = value.parse()?;
+            }
+            if let Some(value) = args.get(6) {
+                params.min_floor = value.parse()?;
+            }
+            if let Some(value) = args.get(7) {
+                params.max_floor = value.parse()?;
+            }
+            if let Some(value) = args.get(8) {
+                params.platforms = value.parse()?;
+            }
+            if let Some(value) = args.get(9) {
+                params.winner = value.parse()?;
+            }
+            let token = ggst_api::get_token(true)
+                .await
+                .map_err(std::io::Error::other)?;
+            match ggst_api::get_replay_page_with_query(&token, page, params.clone()).await {
+                Ok(replays) => {
+                    let oldest = replays
+                        .iter()
+                        .filter_map(|replay| {
+                            chrono::NaiveDateTime::parse_from_str(
+                                &replay.timestamp,
+                                "%Y-%m-%d %H:%M:%S",
+                            )
+                            .ok()
+                        })
+                        .min();
+                    let newest = replays
+                        .iter()
+                        .filter_map(|replay| {
+                            chrono::NaiveDateTime::parse_from_str(
+                                &replay.timestamp,
+                                "%Y-%m-%d %H:%M:%S",
+                            )
+                            .ok()
+                        })
+                        .max();
+                    println!(
+                        "page={page} entries={} oldest={oldest:?} newest={newest:?} params={params:?}",
+                        replays.len()
+                    );
+                }
+                Err(error) => {
+                    println!("page={page} error={error} params={params:?}");
+                }
+            }
+        }
+        Some("backfill-replays") => {
+            let _guard = init_tracing("backfill");
+            let start_page = args
+                .get(1)
+                .ok_or("usage: puddle-farm backfill-replays <start_page> <pages>")?
+                .parse::<usize>()?;
+            let pages = args
+                .get(2)
+                .ok_or("usage: puddle-farm backfill-replays <start_page> <pages>")?
+                .parse::<usize>()?;
+            if pages == 0 {
+                return Err("pages must be greater than 0".into());
+            }
+            let token = ggst_api::get_token(true)
+                .await
+                .map_err(std::io::Error::other)?;
+            if ggst_api::session_is_blocked(&token).await {
+                return Err(
+                    "GGST API session is blocked; remove or touch token.txt with Steam open and retry"
+                        .into(),
+                );
+            }
+            let mut connection = state.db_pool.get().await?;
+            pull::backfill_replays(&mut connection, &token, start_page, pages)
+                .await
+                .map_err(std::io::Error::other)?;
+        }
+        Some("rankings-global") => {
+            let _guard = init_tracing("rankings");
+            ggst_api::get_token(true)
+                .await
+                .map_err(std::io::Error::other)?;
+            pull::sync_global_leaderboard_once(state)
+                .await
+                .map_err(std::io::Error::other)?;
+        }
+        Some("rankings-legend") => {
+            let _guard = init_tracing("rankings");
+            ggst_api::get_token(true)
+                .await
+                .map_err(std::io::Error::other)?;
+            pull::sync_legend_leaderboard_once(state)
+                .await
+                .map_err(std::io::Error::other)?;
+        }
+        Some("rankings") => {
+            let _guard = init_tracing("rankings");
+            ggst_api::get_token(true)
+                .await
+                .map_err(std::io::Error::other)?;
+            pull::sync_leaderboards_once(state)
+                .await
+                .map_err(std::io::Error::other)?;
         }
         _ => {
             // No args, run the web server

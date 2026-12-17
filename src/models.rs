@@ -13,7 +13,8 @@ use diesel::{
     prelude::*,
 };
 use crate::schema::{
-    self, games, player_names, players, tags, player_ratings,
+    self, games, leaderboard_entries, leaderboard_snapshots, player_names, players, tags,
+    player_ratings,
 };
 
 use chrono::NaiveDateTime;
@@ -53,6 +54,26 @@ pub struct PlayerRating {
     pub char_id: i16,
     pub value: i64,
     pub control: Option<i16>,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = leaderboard_snapshots)]
+pub struct NewLeaderboardSnapshot {
+    pub board: String,
+    pub scope_char_id: i16,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = leaderboard_entries)]
+pub struct NewLeaderboardEntry {
+    pub board: String,
+    pub scope_char_id: i16,
+    pub rank: i32,
+    pub player_id: i64,
+    pub player_name: String,
+    pub char_id: i16,
+    pub rating: i64,
 }
 
 #[derive(Selectable, Insertable, Queryable, Clone)]

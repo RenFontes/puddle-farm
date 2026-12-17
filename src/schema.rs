@@ -30,6 +30,26 @@ diesel::table! {
 }
 
 diesel::table! {
+    leaderboard_entries (board, scope_char_id, rank) {
+        board -> Text,
+        scope_char_id -> Int2,
+        rank -> Int4,
+        player_id -> Int8,
+        player_name -> Text,
+        char_id -> Int2,
+        rating -> Int8,
+    }
+}
+
+diesel::table! {
+    leaderboard_snapshots (board, scope_char_id) {
+        board -> Text,
+        scope_char_id -> Int2,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     player_names (id, name) {
         id -> Int8,
         name -> Text,
@@ -91,6 +111,8 @@ diesel::joinable!(player_ratings -> players (id));
 diesel::allow_tables_to_appear_in_same_query!(
     games,
     hourly_player_counts,
+    leaderboard_entries,
+    leaderboard_snapshots,
     player_names,
     player_profile_refreshes,
     player_profile_values,

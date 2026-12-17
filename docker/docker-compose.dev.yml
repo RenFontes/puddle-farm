@@ -11,12 +11,6 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
 
-  redis:
-    image: redis:latest
-    container_name: pf-redis
-    ports:
-      - "6379:6379"
-
   # docker compose -f docker/docker-compose.dev.yml run --rm diesel migration run
   diesel:
     build: ./diesel

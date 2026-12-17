@@ -8,7 +8,6 @@ axum = {version = "0.7.9", features = ["macros"] }
 tower-http = { version = "0.6.2", features = ["cors"] }
 bb8 = "0.9"
 bb8-postgres = "0.9"
-bb8-redis = "0.18"
 diesel = { version = "2.3.10", features = ["postgres", "chrono"] }
 diesel-async = { version = "0.8.0", features = ["postgres", "bb8"] }
 dotenv = "0.15.0"

@@ -54,7 +54,7 @@ SELECT
   GREATEST(0, value_b + (CASE WHEN winner = 2 THEN (random() * 20)::int ELSE -(random() * 20)::int END))
 FROM pairs;
 
--- Vanquisher-tier matches (value >= threshold), so matchup_vanq_* has data too.
+-- Vanquisher-tier matches (value >= threshold), so both rating tiers have sample data.
 -- Reuses the same players/chars but overrides value_a/value_b to clear the
 -- Vanquisher floor. Winner gets a higher offset band than the loser, same
 -- reasoning as the regular matches above (non-zero per-match rating change).

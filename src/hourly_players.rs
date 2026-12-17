@@ -1,15 +1,43 @@
 use diesel::{
     QueryableByName,
-    sql_types::{BigInt, Nullable},
+    sql_types::{BigInt, Integer, Nullable},
 };
 use diesel_async::{
-    AsyncConnection, AsyncPgConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
+    scoped_futures::ScopedFutureExt, AsyncConnection, AsyncPgConnection, RunQueryDsl,
 };
 use serde::Serialize;
 
 pub const HOUR_SECONDS: i64 = 60 * 60;
 const BACKFILL_BATCH_HOURS: i64 = 24;
 const REPAIR_HOURS: i64 = 6;
+
+async fn lock_hourly(connection: &mut AsyncPgConnection) -> Result<(), diesel::result::Error> {
+    diesel::sql_query("SET LOCAL lock_timeout = '5s'")
+        .execute(connection)
+        .await?;
+    diesel::sql_query("SELECT pg_advisory_xact_lock(1788735600, $1)")
+        .bind::<Integer, _>(0)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+pub async fn run_scheduled(state: crate::AppState) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(HOUR_SECONDS as u64));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        interval.tick().await;
+        match state.db_pool.get().await {
+            Ok(mut connection) => {
+                if let Err(error) = update_recent(&mut connection).await {
+                    tracing::error!(%error, "Hourly player count update failed");
+                }
+            }
+            Err(error) => tracing::error!(%error, "Could not connect for hourly player count update"),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HourlyRange {
@@ -65,12 +93,20 @@ pub async fn update_recent(
     connection: &mut AsyncPgConnection,
 ) -> Result<(), diesel::result::Error> {
     let current = hour_start(chrono::Utc::now().timestamp());
-    upsert_range(
-        connection,
-        current - REPAIR_HOURS * HOUR_SECONDS,
-        current + HOUR_SECONDS,
-    )
-    .await
+    connection
+        .transaction::<_, diesel::result::Error, _>(|conn| {
+            async move {
+                lock_hourly(conn).await?;
+                upsert_range(
+                    conn,
+                    current - REPAIR_HOURS * HOUR_SECONDS,
+                    current + HOUR_SECONDS,
+                )
+                .await
+            }
+            .scope_boxed()
+        })
+        .await
 }
 
 async fn upsert_range(
@@ -154,7 +190,7 @@ pub async fn backfill(connection: &mut AsyncPgConnection, days: i64) -> Result<(
         connection
             .transaction::<_, diesel::result::Error, _>(|conn| {
                 async move {
-                    crate::stats::StatsJob::Hourly.lock(conn).await?;
+                    lock_hourly(conn).await?;
                     upsert_range(conn, batch_start, batch_end).await
                 }
                 .scope_boxed()

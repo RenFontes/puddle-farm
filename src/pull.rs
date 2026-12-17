@@ -1,6 +1,5 @@
 use crate::{ggst_api, schema::player_ratings};
 
-use bb8_redis::redis;
 use diesel::prelude::*;
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use std::time::{Duration, Instant};
@@ -58,66 +57,9 @@ define_sql_function! {
 
 pub const ONE_MINUTE: u64 = 1 * 60;
 const REPLAY_PULL_INTERVAL_SECONDS: i64 = (ONE_MINUTE * 2) as i64;
-const REPLAY_PULL_STARTUP_MINIMUM_AGE_SECONDS: i64 = 100;
-
-fn initial_replay_pull_is_due(current_time: i64, last_successful_pull: i64) -> bool {
-    current_time >= last_successful_pull.saturating_add(REPLAY_PULL_STARTUP_MINIMUM_AGE_SECONDS)
-}
-
 #[cfg(test)]
 mod replay_schedule_tests {
-    use super::{
-        REPLAY_PULL_STARTUP_MINIMUM_AGE_SECONDS, ReplayStopReason, ggst_api,
-        initial_replay_pull_is_due, replay_page_stop_reason,
-    };
-
-    #[test]
-    fn leaderboard_cadence_survives_restarts_and_handles_missing_timestamps() {
-        use chrono::{Duration, NaiveDate};
-        let current = NaiveDate::from_ymd_opt(2026, 9, 7)
-            .unwrap()
-            .and_hms_opt(11, 0, 0)
-            .unwrap();
-        for interval in [Duration::hours(1), Duration::days(1)] {
-            assert!(super::leaderboard_is_due(None, current, interval));
-            assert!(super::leaderboard_is_due(
-                Some("invalid"),
-                current,
-                interval
-            ));
-            let due = (current - interval)
-                .format(crate::imdb::UPDATE_TIMESTAMP_FORMAT)
-                .to_string();
-            assert!(super::leaderboard_is_due(Some(&due), current, interval));
-            assert!(!super::leaderboard_is_due(
-                Some(&due),
-                current - Duration::seconds(1),
-                interval
-            ));
-            assert!(!super::leaderboard_is_due(
-                Some("2026-09-08 11:00:00"),
-                current,
-                interval
-            ));
-        }
-    }
-
-    #[test]
-    fn startup_skips_until_the_last_success_is_one_hundred_seconds_old() {
-        assert!(!initial_replay_pull_is_due(
-            REPLAY_PULL_STARTUP_MINIMUM_AGE_SECONDS - 1,
-            0
-        ));
-        assert!(initial_replay_pull_is_due(
-            REPLAY_PULL_STARTUP_MINIMUM_AGE_SECONDS,
-            0
-        ));
-    }
-
-    #[test]
-    fn a_future_heartbeat_is_not_due() {
-        assert!(!initial_replay_pull_is_due(0, 1));
-    }
+    use super::{ReplayStopReason, ggst_api, replay_page_stop_reason};
 
     #[test]
     fn short_replay_page_stops_at_the_end_of_the_listing() {
@@ -151,6 +93,9 @@ mod replay_schedule_tests {
 // Catch-up failures past page 0 degrade to a partial fetch instead of a
 // failed cycle.
 const MAX_REPLAY_PAGES: usize = 30;
+const BACKFILL_PAGE_DELAY_MS: u64 = 1000;
+const GLOBAL_LEADERBOARD_REFRESH_SECONDS: u64 = 24 * 60 * 60;
+const LEGEND_LEADERBOARD_REFRESH_SECONDS: u64 = 60 * 60;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ReplayStopReason {
@@ -197,53 +142,16 @@ fn replay_page_stop_reason(
     }
 }
 
-//TODO move the db stuff from this file into db.rs and imdb.rs
+// TODO: Move database operations into db.rs.
 
 pub async fn pull_and_update_continuous(state: crate::AppState) {
-    // Refresh authenticated leaderboards independently of replay polling.
-    let leaderboard_state = state.clone();
-    let processing_task = tokio::spawn(async move {
-        let mut interval = time::interval(Duration::from_secs(ONE_MINUTE));
-        interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-        loop {
-            interval.tick().await;
-            if let Err(error) = refresh_due_leaderboards(&leaderboard_state).await {
-                error!(%error, "Leaderboard update failed");
-            }
-        }
-    });
-
-    // Replay pulling loop. At a two-minute cadence, the windowed
-    // catch-up fetches however many pages accumulated since the last cycle.
     let pull_state = state.clone();
     let pull_task = tokio::spawn(async move {
         let mut interval = time::interval(Duration::from_secs(REPLAY_PULL_INTERVAL_SECONDS as u64));
         interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-        let mut check_startup_heartbeat = true;
 
         loop {
             interval.tick().await;
-
-            let mut redis_connection = match pull_state.redis_pool.get().await {
-                Ok(connection) => connection,
-                Err(error) => {
-                    error!(%error, "Could not get a Redis connection for replay ingestion");
-                    continue;
-                }
-            };
-            if check_startup_heartbeat {
-                check_startup_heartbeat = false;
-                if let Ok(last_successful_pull) =
-                    crate::imdb::get_last_successful_replay_pull(&mut redis_connection).await
-                    && !initial_replay_pull_is_due(Utc::now().timestamp(), last_successful_pull)
-                {
-                    debug!(
-                        last_successful_pull,
-                        "Initial replay pull skipped because the last success was less than 100 seconds ago"
-                    );
-                    continue;
-                }
-            }
 
             let token = match ggst_api::get_token(true).await {
                 Ok(token) => token,
@@ -270,29 +178,17 @@ pub async fn pull_and_update_continuous(state: crate::AppState) {
 
             let pull_result = connection
                 .transaction::<_, ReplayPullError, _>(|conn| {
-                    async move { grab_games(conn, &mut redis_connection, &request_token).await }
-                        .scope_boxed()
+                    async move { grab_games(conn, &request_token).await }.scope_boxed()
                 })
                 .await;
 
             match pull_result {
-                Ok(stats) => match pull_state.redis_pool.get().await {
-                    Ok(mut heartbeat_connection) => {
-                        if let Err(error) =
-                            crate::imdb::set_last_successful_replay_pull(&mut heartbeat_connection)
-                                .await
-                        {
-                            error!(
-                                "Replay pull succeeded but its heartbeat could not be recorded: {error}"
-                            );
-                        } else {
-                            log_replay_pull(&stats);
-                        }
+                Ok(stats) => {
+                    log_replay_pull(&stats);
+                    if let Err(error) = crate::db::record_successful_pull(&mut connection).await {
+                        error!(%error, "Could not record successful replay pull heartbeat");
                     }
-                    Err(error) => error!(
-                        "Replay pull succeeded but no Redis connection was available to record its heartbeat: {error}"
-                    ),
-                },
+                }
                 Err(ReplayPullError::Session(error)) => {
                     tracing::error!(
                         error = %error,
@@ -307,11 +203,118 @@ pub async fn pull_and_update_continuous(state: crate::AppState) {
         }
     });
 
-    let stats_task = tokio::spawn(crate::stats::run_scheduled(state));
+    let stats_state = state.clone();
+    let stats_task = tokio::spawn(crate::hourly_players::run_scheduled(stats_state));
+    let leaderboard_task = tokio::spawn(run_leaderboard_sync(state));
     tokio::select! {
         _ = stats_task => {},
-        _ = processing_task => {},
         _ = pull_task => {},
+        _ = leaderboard_task => {},
+    }
+}
+
+async fn save_leaderboard_snapshot(
+    state: &crate::AppState,
+    snapshot: (String, String),
+) -> Result<(), String> {
+    let mut connection = state
+        .db_pool
+        .get()
+        .await
+        .map_err(|error| format!("Could not get database connection: {error}"))?;
+    crate::db::replace_leaderboard_snapshots(vec![snapshot], &mut connection).await
+}
+
+async fn refresh_global_leaderboards(state: &crate::AppState) -> Result<(), String> {
+    let snapshot = fetch_global_leaderboard(&GameLeaderboards).await?;
+    save_leaderboard_snapshot(state, snapshot).await
+}
+
+async fn refresh_character_leaderboards(state: &crate::AppState) -> Result<(), String> {
+    let mut failures = Vec::new();
+    for (char_idx, (char_short, _)) in crate::CHAR_NAMES.iter().enumerate() {
+        match fetch_character_leaderboard(&GameLeaderboards, char_idx).await {
+            Ok(snapshot) => {
+                if let Err(error) = save_leaderboard_snapshot(state, snapshot).await {
+                    error!(character = char_short, %error, "Could not save character leaderboard");
+                    failures.push(format!("{char_short}: {error}"));
+                }
+            }
+            Err(error) => {
+                error!(character = char_short, %error, "Could not fetch character leaderboard");
+                failures.push(format!("{char_short}: {error}"));
+            }
+        }
+    }
+
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Some character leaderboards failed: {}", failures.join("; ")))
+    }
+}
+
+async fn refresh_ranked_leaderboards(state: &crate::AppState) -> Result<(), String> {
+    refresh_global_leaderboards(state).await?;
+    refresh_character_leaderboards(state).await
+}
+
+async fn refresh_legend_leaderboard(state: &crate::AppState) -> Result<(), String> {
+    let snapshot = fetch_legend_leaderboard(&GameLeaderboards).await?;
+    let mut connection = state
+        .db_pool
+        .get()
+        .await
+        .map_err(|error| format!("Could not get database connection: {error}"))?;
+    crate::db::replace_leaderboard_snapshots(snapshot, &mut connection).await
+}
+
+pub async fn sync_leaderboards_once(state: crate::AppState) -> Result<(), String> {
+    refresh_legend_leaderboard(&state).await?;
+    refresh_ranked_leaderboards(&state).await
+}
+
+pub async fn sync_global_leaderboard_once(state: crate::AppState) -> Result<(), String> {
+    refresh_global_leaderboards(&state).await
+}
+
+pub async fn sync_legend_leaderboard_once(state: crate::AppState) -> Result<(), String> {
+    refresh_legend_leaderboard(&state).await
+}
+
+async fn run_leaderboard_sync(state: crate::AppState) {
+    if let Err(error) = refresh_legend_leaderboard(&state).await {
+        error!(%error, "Legend leaderboard refresh failed; the previous snapshot was kept");
+    }
+    if let Err(error) = refresh_ranked_leaderboards(&state).await {
+        error!(%error, "Ranked leaderboard refresh was incomplete; successful snapshots were kept");
+    }
+
+    let mut global_interval = time::interval(Duration::from_secs(
+        GLOBAL_LEADERBOARD_REFRESH_SECONDS,
+    ));
+    global_interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    global_interval.tick().await;
+
+    let mut legend_interval = time::interval(Duration::from_secs(
+        LEGEND_LEADERBOARD_REFRESH_SECONDS,
+    ));
+    legend_interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    legend_interval.tick().await;
+
+    loop {
+        tokio::select! {
+            _ = global_interval.tick() => {
+                if let Err(error) = refresh_ranked_leaderboards(&state).await {
+                    error!(%error, "Ranked leaderboard refresh was incomplete; successful snapshots were kept");
+                }
+            }
+            _ = legend_interval.tick() => {
+                if let Err(error) = refresh_legend_leaderboard(&state).await {
+                    error!(%error, "Legend leaderboard refresh failed; the previous snapshot was kept");
+                }
+            }
+        }
     }
 }
 
@@ -352,124 +355,6 @@ fn log_replay_pull(stats: &ReplayPullStats) {
         span_minutes,
         "GGST replay pull completed"
     );
-}
-
-fn leaderboard_is_due(
-    last_update: Option<&str>,
-    current_time: NaiveDateTime,
-    interval: chrono::Duration,
-) -> bool {
-    last_update
-        .and_then(|value| {
-            NaiveDateTime::parse_from_str(value, crate::imdb::UPDATE_TIMESTAMP_FORMAT).ok()
-        })
-        .is_none_or(|last| current_time >= last + interval)
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct LeaderboardRetry {
-    failures: u32,
-    retry_at: i64,
-}
-
-impl LeaderboardRetry {
-    fn failed(&self, current_time: i64) -> Self {
-        // Five minutes, doubling to one hour. Persisted so restarts do not reset it.
-        let delay = (300_i64 * (1_i64 << self.failures.min(4))).min(3600);
-        Self {
-            failures: self.failures.saturating_add(1),
-            retry_at: current_time.saturating_add(delay),
-        }
-    }
-
-    fn ready(&self, current_time: i64) -> bool {
-        current_time >= self.retry_at
-    }
-}
-
-async fn refresh_due_leaderboards(state: &crate::AppState) -> Result<(), String> {
-    refresh_due_leaderboards_with(state, &GameLeaderboards).await
-}
-
-async fn refresh_due_leaderboards_with(
-    state: &crate::AppState,
-    source: &impl LeaderboardSource,
-) -> Result<(), String> {
-    let mut redis = state
-        .redis_pool
-        .get()
-        .await
-        .map_err(|error| error.to_string())?;
-    for (key, interval, legend) in [
-        ("last_update_legend", chrono::Duration::hours(1), true),
-        ("last_update_leaderboards", chrono::Duration::days(1), false),
-    ] {
-        let last = crate::imdb::get_last_update(&mut redis, key)
-            .await
-            .map_err(|error| error.to_string())?;
-        if !leaderboard_is_due(last.as_deref(), Utc::now().naive_utc(), interval) {
-            continue;
-        }
-        let retry_key = format!("{key}:retry");
-        let encoded: Option<String> = redis::cmd("GET")
-            .arg(&retry_key)
-            .query_async(&mut *redis)
-            .await
-            .map_err(|error| error.to_string())?;
-        let retry: LeaderboardRetry = encoded
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()
-            .map_err(|error| format!("Invalid leaderboard retry state: {error}"))?
-            .unwrap_or_default();
-        if !retry.ready(Utc::now().timestamp()) {
-            continue;
-        }
-        // Reserve a retry delay before requests as well, covering a process crash.
-        let next = retry.failed(Utc::now().timestamp());
-        redis::cmd("SET")
-            .arg(&retry_key)
-            .arg(serde_json::to_string(&next).map_err(|error| error.to_string())?)
-            .query_async::<()>(&mut *redis)
-            .await
-            .map_err(|error| error.to_string())?;
-        let result = if legend {
-            fetch_legend_leaderboard(source).await
-        } else {
-            fetch_global_leaderboards(source).await
-        };
-        match result {
-            Ok(snapshot) => {
-                // Publish the entire crawl and its timestamp together. A failed page
-                // leaves every key at the previous successful snapshot.
-                let mut publication = redis::pipe();
-                publication.atomic();
-                for (cache_key, json) in snapshot {
-                    publication.set(cache_key, json).ignore();
-                }
-                publication
-                    .set(key, crate::imdb::update_timestamp())
-                    .ignore()
-                    .del(&retry_key)
-                    .ignore()
-                    .query_async::<()>(&mut *redis)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
-            Err(error) => {
-                // Start the delay at completion, even if the crawl exceeded a tick.
-                let next = retry.failed(Utc::now().timestamp());
-                redis::cmd("SET")
-                    .arg(&retry_key)
-                    .arg(serde_json::to_string(&next).map_err(|error| error.to_string())?)
-                    .query_async::<()>(&mut *redis)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                error!(%error, key, retry_at = next.retry_at, "Leaderboard refresh failed; backing off");
-            }
-        }
-    }
-    Ok(())
 }
 
 type LeaderboardSnapshot = Vec<(String, String)>;
@@ -534,13 +419,12 @@ impl LeaderboardSource for GameLeaderboards {
     }
 }
 
-async fn fetch_global_leaderboards(
+async fn fetch_global_leaderboard(
     source: &impl LeaderboardSource,
-) -> Result<LeaderboardSnapshot, String> {
+) -> Result<(String, String), String> {
     use crate::responses::LeaderboardEntry;
 
-    info!("Syncing global leaderboards");
-    let mut snapshot = Vec::new();
+    info!("Syncing global leaderboard");
 
     let mut mr_all: Vec<LeaderboardEntry> = Vec::new();
     let mut page = 0i64;
@@ -558,6 +442,10 @@ async fn fetch_global_leaderboards(
                     info!("MR: partial page, done ({} total)", mr_all.len());
                     break;
                 }
+                if mr_all.len() >= 1000 {
+                    info!("MR: reached 1000 entries, stopping ({} total)", mr_all.len());
+                    break;
+                }
                 page += 1;
                 source.pause().await;
             }
@@ -568,6 +456,7 @@ async fn fetch_global_leaderboards(
             }
         }
     }
+    mr_all.truncate(1000);
 
     let mr_keys: std::collections::HashSet<(String, i64)> = mr_all
         .iter()
@@ -577,7 +466,7 @@ async fn fetch_global_leaderboards(
 
     let mut lp_filtered: Vec<LeaderboardEntry> = Vec::new();
     let mut page = 0i64;
-    loop {
+    while mr_count < 1000 {
         match source.lp(page, -1).await {
             Ok(players) => {
                 let n = players.len();
@@ -600,10 +489,10 @@ async fn fetch_global_leaderboards(
                 if n < 20 {
                     info!("LP: partial page, done ({} kept)", lp_filtered.len());
                     break;
-                } else if lp_filtered.len() >= 1000 {
+                } else if mr_count + lp_filtered.len() >= 1000 {
                     info!(
-                        "LP: reached 1000 kept entries, stopping ({} total)",
-                        lp_filtered.len()
+                        "LP: reached 1000 combined entries, stopping ({} total)",
+                        mr_count + lp_filtered.len()
                     );
                     break;
                 }
@@ -628,105 +517,123 @@ async fn fetch_global_leaderboards(
         lp_count,
         combined.len()
     );
-    snapshot.push((
+    Ok((
         "leaderboard_all".to_owned(),
         serde_json::to_string(&combined).map_err(|error| error.to_string())?,
-    ));
+    ))
+}
 
-    for (char_idx, (char_short, _)) in crate::CHAR_NAMES.iter().enumerate() {
-        let char_id = char_idx as i64;
+async fn fetch_character_leaderboard(
+    source: &impl LeaderboardSource,
+    char_idx: usize,
+) -> Result<(String, String), String> {
+    use crate::responses::LeaderboardEntry;
 
-        let mut mr_char: Vec<LeaderboardEntry> = Vec::new();
-        let mut page = 0i64;
-        loop {
-            match source.mr(page, char_id).await {
-                Ok(players) => {
-                    let n = players.len();
-                    if n == 0 {
-                        info!(
-                            "Char {char_short} MR: page {page} empty, done ({} total)",
-                            mr_char.len()
-                        );
-                        break;
-                    }
-                    mr_char.extend(players.into_iter().map(LeaderboardEntry::from));
+    let (char_short, _) = crate::CHAR_NAMES
+        .get(char_idx)
+        .ok_or_else(|| format!("Invalid character index: {char_idx}"))?;
+    let char_id = char_idx as i64;
+
+    let mut mr_char: Vec<LeaderboardEntry> = Vec::new();
+    let mut page = 0i64;
+    loop {
+        match source.mr(page, char_id).await {
+            Ok(players) => {
+                let n = players.len();
+                if n == 0 {
                     info!(
-                        "Char {char_short} MR: page {page} ({n} entries, {} total)",
+                        "Char {char_short} MR: page {page} empty, done ({} total)",
                         mr_char.len()
                     );
-                    if n < 20 || mr_char.len() >= 1000 {
-                        info!("Char {char_short} MR: done ({} total)", mr_char.len());
-                        break;
-                    }
-                    page += 1;
-                    source.pause().await;
+                    break;
                 }
-                Err(e) => {
-                    return Err(format!(
-                        "sync_global_leaderboards: char {char_short} MR page {page} failed: {e}"
-                    ));
+                mr_char.extend(players.into_iter().map(LeaderboardEntry::from));
+                info!(
+                    "Char {char_short} MR: page {page} ({n} entries, {} total)",
+                    mr_char.len()
+                );
+                if n < 20 || mr_char.len() >= 1000 {
+                    info!("Char {char_short} MR: done ({} total)", mr_char.len());
+                    break;
                 }
+                page += 1;
+                source.pause().await;
+            }
+            Err(e) => {
+                return Err(format!(
+                    "sync_global_leaderboards: char {char_short} MR page {page} failed: {e}"
+                ));
             }
         }
-        mr_char.truncate(1000);
+    }
+    mr_char.truncate(1000);
 
-        let mr_player_ids: std::collections::HashSet<String> =
-            mr_char.iter().map(|e| e.player_id.clone()).collect();
-        let mr_count = mr_char.len();
+    let mr_player_ids: std::collections::HashSet<String> =
+        mr_char.iter().map(|e| e.player_id.clone()).collect();
+    let mr_count = mr_char.len();
 
-        let mut lp_char: Vec<LeaderboardEntry> = Vec::new();
-        let mut page = 0i64;
-        loop {
-            match source.lp(page, char_id).await {
-                Ok(players) => {
-                    let n = players.len();
-                    if n == 0 {
-                        info!(
-                            "Char {char_short} LP: page {page} empty, done ({} kept)",
-                            lp_char.len()
-                        );
-                        break;
-                    }
-                    let before = lp_char.len();
-                    for mut entry in players.into_iter().map(LeaderboardEntry::from) {
-                        if !mr_player_ids.contains(&entry.player_id) {
-                            entry.rank = (mr_count + lp_char.len() + 1) as i64;
-                            lp_char.push(entry);
-                        }
-                    }
+    let mut lp_char: Vec<LeaderboardEntry> = Vec::new();
+    let mut page = 0i64;
+    loop {
+        match source.lp(page, char_id).await {
+            Ok(players) => {
+                let n = players.len();
+                if n == 0 {
                     info!(
-                        "Char {char_short} LP: page {page} ({n} entries, {} kept after dedup, {} total)",
-                        lp_char.len() - before,
+                        "Char {char_short} LP: page {page} empty, done ({} kept)",
                         lp_char.len()
                     );
-                    if n < 20 || mr_count + lp_char.len() >= 1000 {
-                        info!("Char {char_short} LP: done ({} kept)", lp_char.len());
-                        break;
+                    break;
+                }
+                let before = lp_char.len();
+                for mut entry in players.into_iter().map(LeaderboardEntry::from) {
+                    if !mr_player_ids.contains(&entry.player_id) {
+                        entry.rank = (mr_count + lp_char.len() + 1) as i64;
+                        lp_char.push(entry);
                     }
-                    page += 1;
-                    source.pause().await;
                 }
-                Err(e) => {
-                    return Err(format!(
-                        "sync_global_leaderboards: char {char_short} LP page {page} failed: {e}"
-                    ));
+                info!(
+                    "Char {char_short} LP: page {page} ({n} entries, {} kept after dedup, {} total)",
+                    lp_char.len() - before,
+                    lp_char.len()
+                );
+                if n < 20 || mr_count + lp_char.len() >= 1000 {
+                    info!("Char {char_short} LP: done ({} kept)", lp_char.len());
+                    break;
                 }
+                page += 1;
+                source.pause().await;
+            }
+            Err(e) => {
+                return Err(format!(
+                    "sync_global_leaderboards: char {char_short} LP page {page} failed: {e}"
+                ));
             }
         }
-
-        let mut combined = mr_char;
-        combined.extend(lp_char);
-        combined.truncate(1000);
-
-        let key = format!("leaderboard_char_{}", char_idx);
-        snapshot.push((
-            key,
-            serde_json::to_string(&combined).map_err(|error| error.to_string())?,
-        ));
-
-        source.pause().await;
     }
 
+    let mut combined = mr_char;
+    combined.extend(lp_char);
+    combined.truncate(1000);
+
+    let key = format!("leaderboard_char_{char_idx}");
+    let snapshot = (
+        key,
+        serde_json::to_string(&combined).map_err(|error| error.to_string())?,
+    );
+
+    source.pause().await;
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+async fn fetch_global_leaderboards(
+    source: &impl LeaderboardSource,
+) -> Result<LeaderboardSnapshot, String> {
+    let mut snapshot = vec![fetch_global_leaderboard(source).await?];
+    for char_idx in 0..crate::CHAR_NAMES.len() {
+        snapshot.push(fetch_character_leaderboard(source, char_idx).await?);
+    }
     info!("Syncing global leaderboards - Done");
     Ok(snapshot)
 }
@@ -810,9 +717,184 @@ async fn update_player_info(
     Ok(())
 }
 
+/// Historical backfill must not overwrite current names or latest ratings with
+/// older replay data. Only add players and rating rows that are still missing.
+async fn update_player_info_historical(
+    connection: &mut AsyncPgConnection,
+    new_game: &Game,
+) -> Result<(), diesel::result::Error> {
+    insert_into(players::table)
+        .values(&Player {
+            id: new_game.id_a,
+            name: new_game.name_a.clone(),
+            platform: new_game.platform_a,
+            api_key: None,
+            rcode_check_code: None,
+        })
+        .on_conflict(players::id)
+        .do_nothing()
+        .execute(connection)
+        .await?;
+
+    insert_into(players::table)
+        .values(&Player {
+            id: new_game.id_b,
+            name: new_game.name_b.clone(),
+            platform: new_game.platform_b,
+            api_key: None,
+            rcode_check_code: None,
+        })
+        .on_conflict(players::id)
+        .do_nothing()
+        .execute(connection)
+        .await?;
+
+    insert_into(player_ratings::table)
+        .values(&PlayerRating {
+            id: new_game.id_a,
+            char_id: new_game.char_a,
+            value: new_game.value_a,
+            control: new_game.control_a,
+        })
+        .on_conflict((player_ratings::id, player_ratings::char_id))
+        .do_nothing()
+        .execute(connection)
+        .await?;
+
+    insert_into(player_ratings::table)
+        .values(&PlayerRating {
+            id: new_game.id_b,
+            char_id: new_game.char_b,
+            value: new_game.value_b,
+            control: new_game.control_b,
+        })
+        .on_conflict((player_ratings::id, player_ratings::char_id))
+        .do_nothing()
+        .execute(connection)
+        .await?;
+
+    Ok(())
+}
+
+async fn store_replays(
+    connection: &mut AsyncPgConnection,
+    mut replays: Vec<crate::responses::Replay>,
+    historical: bool,
+) -> Result<usize, ReplayPullError> {
+    replays.reverse();
+
+    let mut new_games = 0usize;
+
+    //Try to keep order if possible
+    let mut seconds_offset = 0;
+
+    // A record that fails to parse here came from a response that already
+    // decrypted and deserialized, so the session is healthy and a new one
+    // cannot fix the record; skip it instead of pausing pulling.
+    macro_rules! field_or_skip {
+        ($parse:expr, $field:literal, $value:expr) => {
+            match $parse {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    warn!("Skipping replay with invalid {}: {}", $field, $value);
+                    continue;
+                }
+            }
+        };
+    }
+
+    for r in replays {
+        let game_timestamp = field_or_skip!(
+            NaiveDateTime::parse_from_str(&r.timestamp, "%Y-%m-%d %H:%M:%S"),
+            "timestamp",
+            r.timestamp
+        );
+
+        let fixed_timestamp;
+
+        // If the game_timestamp is more than 2 seconds in the future, set it to current time
+        if game_timestamp > Utc::now().naive_utc()
+            && game_timestamp > Utc::now().naive_utc() + chrono::Duration::seconds(2)
+        {
+            fixed_timestamp = Some(chrono::SubsecRound::round_subsecs(
+                Utc::now().naive_utc() + chrono::Duration::seconds(seconds_offset),
+                0,
+            ));
+        } else {
+            fixed_timestamp = None;
+        }
+
+        let new_game = Game {
+            timestamp: game_timestamp,
+            real_timestamp: fixed_timestamp,
+            id_a: field_or_skip!(r.player1.id.parse::<i64>(), "player 1 id", r.player1.id),
+            name_a: r.player1.name.clone(),
+            char_a: field_or_skip!(
+                i16::try_from(r.player1_character),
+                "player 1 character",
+                r.player1_character
+            ),
+            platform_a: field_or_skip!(
+                i16::try_from(r.player1.platform),
+                "player 1 platform",
+                r.player1.platform
+            ),
+            control_a: control_type_for_replay(game_timestamp, r.player1_control_type),
+            id_b: field_or_skip!(r.player2.id.parse::<i64>(), "player 2 id", r.player2.id),
+            name_b: r.player2.name.clone(),
+            char_b: field_or_skip!(
+                i16::try_from(r.player2_character),
+                "player 2 character",
+                r.player2_character
+            ),
+            platform_b: field_or_skip!(
+                i16::try_from(r.player2.platform),
+                "player 2 platform",
+                r.player2.platform
+            ),
+            control_b: control_type_for_replay(game_timestamp, r.player2_control_type),
+            winner: field_or_skip!(i16::try_from(r.winner), "winner", r.winner),
+            game_floor: field_or_skip!(i16::try_from(r.floor), "floor", r.floor),
+            value_a: r.player1.rating,
+            value_b: r.player2.rating,
+        };
+
+        if historical {
+            if let Err(e) = update_player_info_historical(connection, &new_game).await {
+                error!("update_player_info_historical failed: {e}");
+            }
+        } else if let Err(e) = update_player_info(connection, &new_game).await {
+            error!("update_player_info failed: {e}");
+        }
+
+        let count = insert_into(games::table)
+            .values(&new_game)
+            .on_conflict_do_nothing()
+            .execute(connection)
+            .await?;
+
+        if count > 0 {
+            crate::alias_history::record_game_names(connection, &new_game).await?;
+            if fixed_timestamp.is_some() {
+                seconds_offset += 1;
+                debug!(
+                    "Fixing timestamp {} -> {} - {} vs {}",
+                    r.timestamp,
+                    fixed_timestamp.unwrap(),
+                    r.player1.name,
+                    r.player2.name
+                );
+            }
+
+            new_games += 1;
+        }
+    }
+
+    Ok(new_games)
+}
+
 async fn grab_games(
     connection: &mut AsyncPgConnection,
-    redis_connection: &mut crate::RedisConnection<'_>,
     token: &str,
 ) -> Result<ReplayPullStats, ReplayPullError> {
     let started = Instant::now();
@@ -903,132 +985,118 @@ async fn grab_games(
         })
         .min();
 
-    replays.reverse();
-
-    let mut new_games = Vec::new();
-
-    //Try to keep order if possible
-    let mut seconds_offset = 0;
-
-    // A record that fails to parse here came from a response that already
-    // decrypted and deserialized, so the session is healthy and a new one
-    // cannot fix the record; skip it instead of pausing pulling.
-    macro_rules! field_or_skip {
-        ($parse:expr, $field:literal, $value:expr) => {
-            match $parse {
-                Ok(parsed) => parsed,
-                Err(_) => {
-                    warn!("Skipping replay with invalid {}: {}", $field, $value);
-                    continue;
-                }
-            }
-        };
-    }
-
-    for r in replays {
-        let game_timestamp = field_or_skip!(
-            NaiveDateTime::parse_from_str(&r.timestamp, "%Y-%m-%d %H:%M:%S"),
-            "timestamp",
-            r.timestamp
-        );
-
-        let fixed_timestamp;
-
-        // If the game_timestamp is more than 2 seconds in the future, set it to current time
-        if game_timestamp > Utc::now().naive_utc()
-            && game_timestamp > Utc::now().naive_utc() + chrono::Duration::seconds(2)
-        {
-            fixed_timestamp = Some(chrono::SubsecRound::round_subsecs(
-                Utc::now().naive_utc() + chrono::Duration::seconds(seconds_offset),
-                0,
-            ));
-        } else {
-            fixed_timestamp = None;
-        }
-
-        let new_game = Game {
-            timestamp: game_timestamp,
-            real_timestamp: fixed_timestamp,
-            id_a: field_or_skip!(r.player1.id.parse::<i64>(), "player 1 id", r.player1.id),
-            name_a: r.player1.name.clone(),
-            char_a: field_or_skip!(
-                i16::try_from(r.player1_character),
-                "player 1 character",
-                r.player1_character
-            ),
-            platform_a: field_or_skip!(
-                i16::try_from(r.player1.platform),
-                "player 1 platform",
-                r.player1.platform
-            ),
-            control_a: control_type_for_replay(game_timestamp, r.player1_control_type),
-            id_b: field_or_skip!(r.player2.id.parse::<i64>(), "player 2 id", r.player2.id),
-            name_b: r.player2.name.clone(),
-            char_b: field_or_skip!(
-                i16::try_from(r.player2_character),
-                "player 2 character",
-                r.player2_character
-            ),
-            platform_b: field_or_skip!(
-                i16::try_from(r.player2.platform),
-                "player 2 platform",
-                r.player2.platform
-            ),
-            control_b: control_type_for_replay(game_timestamp, r.player2_control_type),
-            winner: field_or_skip!(i16::try_from(r.winner), "winner", r.winner),
-            game_floor: field_or_skip!(i16::try_from(r.floor), "floor", r.floor),
-            value_a: r.player1.rating,
-            value_b: r.player2.rating,
-        };
-
-        if let Err(e) = update_player_info(connection, &new_game).await {
-            error!("update_player_info failed: {e}");
-        }
-
-        let count = insert_into(games::table)
-            .values(&new_game)
-            .on_conflict_do_nothing()
-            .execute(connection)
-            .await
-            .unwrap();
-
-        if count > 0 {
-            crate::alias_history::record_game_names(connection, &new_game).await?;
-            if fixed_timestamp.is_some() {
-                seconds_offset += 1;
-                debug!(
-                    "Fixing timestamp {} -> {} - {} vs {}",
-                    r.timestamp,
-                    fixed_timestamp.unwrap(),
-                    r.player1.name,
-                    r.player2.name
-                );
-            }
-
-            new_games.push(new_game);
-        }
-    }
-
-    // Preserve the newest upstream game timestamp as data-freshness metadata.
-    if let Some(last_game) = new_games.last() {
-        let ts = last_game.real_timestamp.unwrap_or(last_game.timestamp);
-
-        crate::imdb::set_latest_game_time(ts, redis_connection)
-            .await
-            .unwrap();
-    }
+    let new_matches = store_replays(connection, replays, false).await?;
 
     debug!("Grabbing replays - Done");
     Ok(ReplayPullStats {
         pages: pages_fetched,
         entries: num_replays,
         known,
-        new_matches: new_games.len(),
+        new_matches,
         stop_reason,
         elapsed: started.elapsed(),
         newest,
         oldest,
     })
+}
+
+fn replay_catalog_reached_end(error: &ggst_api::ReplayPageError) -> bool {
+    // The replay endpoint answers page indices past the end of the catalog
+    // with server status 1 instead of an empty list.
+    error.to_string().contains("GGST server returned status 1")
+}
+
+pub async fn backfill_replays(
+    connection: &mut AsyncPgConnection,
+    token: &str,
+    start_page: usize,
+    page_count: usize,
+) -> Result<(), String> {
+    if page_count == 0 {
+        return Ok(());
+    }
+    info!(start_page, page_count, "Starting replay backfill");
+    let mut total_entries = 0usize;
+    let mut total_new = 0usize;
+    let mut last_completed_page: Option<usize> = None;
+
+    for offset in 0..page_count {
+        let page = start_page + offset;
+        let page_replays = match ggst_api::get_replay_page(token, page).await {
+            Ok(replays) => replays,
+            Err(error) if replay_catalog_reached_end(&error) => {
+                info!(
+                    page,
+                    "Replay catalog ended before page {page}; stopping backfill"
+                );
+                break;
+            }
+            Err(error) if error.blocks_session() => {
+                let message = format!("backfill replay page {page} failed: {error}");
+                ggst_api::block_session(token, &message).await;
+                return Err(message);
+            }
+            Err(error) => {
+                return Err(format!("backfill replay page {page} failed: {error}"));
+            }
+        };
+
+        if page_replays.is_empty() {
+            info!(page, "Backfill reached an empty replay page; stopping");
+            break;
+        }
+
+        let page_len = page_replays.len();
+        let oldest = page_replays
+            .iter()
+            .filter_map(|replay| {
+                NaiveDateTime::parse_from_str(&replay.timestamp, "%Y-%m-%d %H:%M:%S").ok()
+            })
+            .min();
+        let newest = page_replays
+            .iter()
+            .filter_map(|replay| {
+                NaiveDateTime::parse_from_str(&replay.timestamp, "%Y-%m-%d %H:%M:%S").ok()
+            })
+            .max();
+
+        let inserted = connection
+            .transaction::<_, ReplayPullError, _>(|conn| {
+                async move { store_replays(conn, page_replays, true).await }.scope_boxed()
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+
+        total_entries += page_len;
+        total_new += inserted;
+        last_completed_page = Some(page);
+        info!(
+            page,
+            entries = page_len,
+            inserted,
+            total_entries,
+            total_new,
+            oldest = ?oldest,
+            newest = ?newest,
+            "Backfilled replay page"
+        );
+
+        if page_len < ggst_api::REPLAYS_PER_PAGE {
+            info!(page, "Backfill reached a partial replay page; stopping");
+            break;
+        }
+        if offset + 1 < page_count {
+            tokio::time::sleep(Duration::from_millis(BACKFILL_PAGE_DELAY_MS)).await;
+        }
+    }
+
+    info!(
+        last_completed_page = ?last_completed_page,
+        total_entries,
+        total_new,
+        "Replay backfill finished"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1203,26 +1271,22 @@ mod leaderboard_tests {
         async fn pause(&self) {}
     }
 
-    #[test]
-    fn retries_back_off_from_completion_and_survive_serialization() {
-        let mut retry = LeaderboardRetry::default();
-        for delay in [300, 600, 1200, 2400, 3600, 3600] {
-            let completed_at = retry.retry_at + 900;
-            retry = retry.failed(completed_at);
-            let persisted = serde_json::to_string(&retry).unwrap();
-            retry = serde_json::from_str(&persisted).unwrap();
-            assert_eq!(retry.retry_at, completed_at + delay);
-            assert!(!retry.ready(retry.retry_at - 1));
-            assert!(retry.ready(retry.retry_at));
-        }
-    }
-
     #[tokio::test]
     async fn late_page_failure_produces_no_publishable_snapshot() {
         let source = FakeSource::new(Some(crate::CHAR_NAMES.len() as i64 - 1));
         let error = fetch_global_leaderboards(&source).await.unwrap_err();
         assert!(error.contains("503"));
         assert!(AtomicUsize::load(&source.calls, Ordering::SeqCst) > crate::CHAR_NAMES.len());
+    }
+
+    #[tokio::test]
+    async fn global_leaderboard_can_be_fetched_before_character_boards() {
+        let source = FakeSource::new(Some(0));
+        let (key, data) = fetch_global_leaderboard(&source).await.unwrap();
+
+        assert_eq!(key, "leaderboard_all");
+        assert_eq!(serde_json::from_str::<Vec<LeaderboardEntry>>(&data).unwrap().len(), 20);
+        assert_eq!(AtomicUsize::load(&source.calls, Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -1243,97 +1307,4 @@ mod leaderboard_tests {
         }
     }
 
-    #[tokio::test]
-    #[ignore = "requires migrated disposable TEST_DATABASE_URL and TEST_REDIS_URL"]
-    async fn maintenance_preserves_snapshot_and_persisted_backoff_prevents_recrawl() {
-        let db_pool = bb8::Pool::builder()
-            .build(
-                diesel_async::pooled_connection::AsyncDieselConnectionManager::new(
-                    std::env::var("TEST_DATABASE_URL").unwrap(),
-                ),
-            )
-            .await
-            .unwrap();
-        let redis_pool = bb8::Pool::builder()
-            .build(
-                bb8_redis::RedisConnectionManager::new(std::env::var("TEST_REDIS_URL").unwrap())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let state = crate::AppState {
-            db_pool,
-            redis_pool,
-        };
-        let mut redis = state.redis_pool.get().await.unwrap();
-        let old = "2020-01-01 00:00:00";
-        redis::pipe()
-            .atomic()
-            .set("last_update_legend", crate::imdb::update_timestamp())
-            .ignore()
-            .set("last_update_leaderboards", old)
-            .ignore()
-            .del("last_update_leaderboards:retry")
-            .ignore()
-            .set("leaderboard_all", "old global")
-            .ignore()
-            .set("leaderboard_char_0", "old character")
-            .ignore()
-            .query_async::<()>(&mut *redis)
-            .await
-            .unwrap();
-        let failed = FakeSource::new(Some(crate::CHAR_NAMES.len() as i64 - 1));
-        refresh_due_leaderboards_with(&state, &failed)
-            .await
-            .unwrap();
-        let values: Vec<String> = redis::cmd("MGET")
-            .arg(&[
-                "leaderboard_all",
-                "leaderboard_char_0",
-                "last_update_leaderboards",
-            ])
-            .query_async(&mut *redis)
-            .await
-            .unwrap();
-        assert_eq!(values, vec!["old global", "old character", old]);
-        let replacement = FakeSource::new(None);
-        refresh_due_leaderboards_with(&state, &replacement)
-            .await
-            .unwrap();
-        assert_eq!(AtomicUsize::load(&replacement.calls, Ordering::SeqCst), 0);
-        redis::cmd("DEL")
-            .arg("last_update_leaderboards:retry")
-            .query_async::<()>(&mut *redis)
-            .await
-            .unwrap();
-        refresh_due_leaderboards_with(&state, &replacement)
-            .await
-            .unwrap();
-        let encoded: String = redis::cmd("GET")
-            .arg("leaderboard_all")
-            .query_async(&mut *redis)
-            .await
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Vec<LeaderboardEntry>>(&encoded)
-                .unwrap()
-                .len(),
-            20
-        );
-        assert_ne!(
-            crate::imdb::get_last_update(&mut redis, "last_update_leaderboards")
-                .await
-                .unwrap()
-                .unwrap(),
-            old
-        );
-        assert_eq!(
-            redis::cmd("EXISTS")
-                .arg("last_update_leaderboards:retry")
-                .query_async::<i64>(&mut *redis)
-                .await
-                .unwrap(),
-            0
-        );
-    }
 }

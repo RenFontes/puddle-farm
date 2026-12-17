@@ -1,11 +1,260 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::models::{self, Player, PlayerRating};
+use crate::models::{
+    self, NewLeaderboardEntry, NewLeaderboardSnapshot, Player, PlayerRating,
+};
 use crate::stats::Matchup;
 use crate::{schema, CHAR_NAMES};
-use diesel::sql_types::{BigInt, Integer, Timestamp};
-use diesel::{prelude::*, update};
-use diesel_async::RunQueryDsl;
+use diesel::sql_types::{BigInt, Bool, Integer, Nullable, SmallInt, Text, Timestamp, Timestamptz};
+use diesel::{prelude::*, update, OptionalExtension};
+use diesel_async::scoped_futures::ScopedFutureExt;
+use diesel_async::{AsyncConnection, RunQueryDsl};
+
+struct PreparedLeaderboardSnapshot {
+    snapshot: NewLeaderboardSnapshot,
+    entries: Vec<NewLeaderboardEntry>,
+}
+
+fn leaderboard_scope(key: &str) -> Result<(&'static str, i16), String> {
+    match key {
+        "leaderboard_all" => Ok(("global", -1)),
+        "leaderboard_legend" => Ok(("legend", -1)),
+        _ => {
+            let char_id = key
+                .strip_prefix("leaderboard_char_")
+                .ok_or_else(|| format!("Unexpected leaderboard key: {key}"))?
+                .parse::<i16>()
+                .map_err(|error| format!("Invalid leaderboard key {key}: {error}"))?;
+            if !(0..CHAR_NAMES.len() as i16).contains(&char_id) {
+                return Err(format!("Character id out of range in leaderboard key: {key}"));
+            }
+            Ok(("character", char_id))
+        }
+    }
+}
+
+fn prepare_leaderboard_snapshot(
+    key: &str,
+    json: &str,
+    updated_at: chrono::DateTime<chrono::Utc>,
+) -> Result<PreparedLeaderboardSnapshot, String> {
+    let (board, scope_char_id) = leaderboard_scope(key)?;
+    let raw_entries: Vec<crate::responses::LeaderboardEntry> =
+        serde_json::from_str(json).map_err(|error| format!("Invalid {key} snapshot: {error}"))?;
+    if raw_entries.is_empty() {
+        return Err(format!("Refusing to replace {key} with an empty snapshot"));
+    }
+    let mut entries = Vec::with_capacity(raw_entries.len());
+
+    for entry in raw_entries {
+        let char_id = i16::try_from(entry.char_id)
+            .map_err(|error| format!("Invalid character in {key} snapshot: {error}"))?;
+        if !(0..CHAR_NAMES.len() as i16).contains(&char_id)
+            || (board == "character" && char_id != scope_char_id)
+        {
+            return Err(format!("Unexpected character id in {key} snapshot"));
+        }
+        let rank = i32::try_from(entry.rank)
+            .map_err(|error| format!("Invalid rank in {key} snapshot: {error}"))?;
+        if rank <= 0 {
+            return Err(format!("Non-positive rank in {key} snapshot"));
+        }
+        let player_id = entry
+            .player_id
+            .parse::<i64>()
+            .map_err(|error| format!("Invalid player id in {key} snapshot: {error}"))?;
+
+        entries.push(NewLeaderboardEntry {
+            board: board.to_owned(),
+            scope_char_id,
+            rank,
+            player_id,
+            player_name: entry.player_name,
+            char_id,
+            rating: entry.rating,
+        });
+    }
+
+    Ok(PreparedLeaderboardSnapshot {
+        snapshot: NewLeaderboardSnapshot {
+            board: board.to_owned(),
+            scope_char_id,
+            updated_at,
+        },
+        entries,
+    })
+}
+
+pub async fn replace_leaderboard_snapshots(
+    raw_snapshots: Vec<(String, String)>,
+    db: &mut diesel_async::AsyncPgConnection,
+) -> Result<(), String> {
+    if raw_snapshots.is_empty() {
+        return Err("Refusing to replace leaderboards with an empty snapshot".to_owned());
+    }
+
+    let updated_at = chrono::Utc::now();
+    let mut snapshots = Vec::with_capacity(raw_snapshots.len());
+    let mut keys = HashSet::new();
+    for (key, json) in raw_snapshots {
+        if !keys.insert(key.clone()) {
+            return Err(format!("Duplicate leaderboard snapshot: {key}"));
+        }
+        snapshots.push(prepare_leaderboard_snapshot(&key, &json, updated_at)?);
+    }
+
+    db.transaction::<_, diesel::result::Error, _>(|connection| {
+        async move {
+            for prepared in snapshots {
+                diesel::delete(
+                    schema::leaderboard_snapshots::table
+                        .filter(schema::leaderboard_snapshots::board.eq(&prepared.snapshot.board))
+                        .filter(
+                            schema::leaderboard_snapshots::scope_char_id
+                                .eq(prepared.snapshot.scope_char_id),
+                        ),
+                )
+                .execute(connection)
+                .await?;
+
+                diesel::insert_into(schema::leaderboard_snapshots::table)
+                    .values(&prepared.snapshot)
+                    .execute(connection)
+                    .await?;
+
+                for chunk in prepared.entries.chunks(500) {
+                    diesel::insert_into(schema::leaderboard_entries::table)
+                        .values(chunk)
+                        .execute(connection)
+                        .await?;
+                }
+            }
+            Ok(())
+        }
+        .scope_boxed()
+    })
+    .await
+    .map_err(|error| format!("Could not save leaderboard snapshots: {error}"))
+}
+
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct LeaderboardQueryRow {
+    #[diesel(sql_type = BigInt)]
+    rank: i64,
+    #[diesel(sql_type = BigInt)]
+    player_id: i64,
+    #[diesel(sql_type = Text)]
+    player_name: String,
+    #[diesel(sql_type = BigInt)]
+    rating: i64,
+    #[diesel(sql_type = SmallInt)]
+    char_id: i16,
+    #[diesel(sql_type = Bool)]
+    is_legend: bool,
+    #[diesel(sql_type = Nullable<SmallInt>)]
+    control: Option<i16>,
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    updated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct LeaderboardUpdateRow {
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    updated_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+pub async fn get_leaderboard(
+    board: &str,
+    scope_char_id: i16,
+    count: i64,
+    offset: i64,
+    db: &mut crate::Connection<'_>,
+) -> Result<crate::handlers::top::RankResponse, String> {
+    let rows = diesel::sql_query(
+        "SELECT entry.rank::BIGINT AS rank,
+                entry.player_id,
+                entry.player_name,
+                entry.rating,
+                entry.char_id,
+                (entry.board = 'legend' OR EXISTS (
+                    SELECT 1
+                    FROM leaderboard_entries AS legend
+                    WHERE legend.board = 'legend'
+                      AND legend.scope_char_id = -1
+                      AND legend.player_id = entry.player_id
+                      AND legend.char_id = entry.char_id
+                )) AS is_legend,
+                rating.control,
+                snapshot.updated_at
+         FROM leaderboard_entries AS entry
+         JOIN leaderboard_snapshots AS snapshot
+           ON snapshot.board = entry.board
+          AND snapshot.scope_char_id = entry.scope_char_id
+         LEFT JOIN player_ratings AS rating
+           ON rating.id = entry.player_id AND rating.char_id = entry.char_id
+         WHERE entry.board = $1 AND entry.scope_char_id = $2
+         ORDER BY entry.rank ASC
+         LIMIT $3 OFFSET $4",
+    )
+    .bind::<Text, _>(board)
+    .bind::<SmallInt, _>(scope_char_id)
+    .bind::<BigInt, _>(count)
+    .bind::<BigInt, _>(offset)
+    .get_results::<LeaderboardQueryRow>(db)
+    .await
+    .map_err(|error| format!("Could not read leaderboard: {error}"))?;
+
+    let updated_at = match rows.get(0).and_then(|row| row.updated_at) {
+        Some(updated_at) => Some(updated_at),
+        None => diesel::sql_query(
+            "SELECT updated_at
+             FROM leaderboard_snapshots
+             WHERE board = $1 AND scope_char_id = $2",
+        )
+        .bind::<Text, _>(board)
+        .bind::<SmallInt, _>(scope_char_id)
+        .get_result::<LeaderboardUpdateRow>(db)
+        .await
+        .optional()
+        .map_err(|error| format!("Could not read leaderboard update time: {error}"))?
+        .and_then(|row| row.updated_at),
+    }
+    .map(|updated_at| updated_at.format("%Y-%m-%d %H:%M:%S").to_string());
+
+    let player_ids: HashSet<i64> = rows.iter().map(|row| row.player_id).collect();
+    let tags = if player_ids.is_empty() {
+        HashMap::new()
+    } else {
+        get_tags_from_player_list(player_ids, db).await.unwrap_or_default()
+    };
+
+    let ranks = rows
+        .into_iter()
+        .map(|row| crate::handlers::top::PlayerRankResponse {
+            rank: row.rank,
+            id: row.player_id,
+            name: row.player_name,
+            rating: row.rating,
+            char_short: CHAR_NAMES[row.char_id as usize].0.to_owned(),
+            char_long: CHAR_NAMES[row.char_id as usize].1.to_owned(),
+            is_legend: row.is_legend,
+            control: crate::handlers::player::control_label(row.control).to_owned(),
+            tags: tags
+                .get(&row.player_id)
+                .into_iter()
+                .flatten()
+                .map(|(tag, style)| crate::handlers::top::TagResponse {
+                    tag: tag.clone(),
+                    style: style.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+
+    Ok(crate::handlers::top::RankResponse { ranks, last_update: updated_at })
+}
 
 pub async fn set_player_rating(
     id: i64,
@@ -46,143 +295,256 @@ async fn get_player_char_and_rating(
 }
 
 
-async fn get_match_count(
-    id: i64,
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct PlayerMatchCountRow {
+    #[diesel(sql_type = SmallInt)]
     char_id: i16,
-    db: &mut crate::Connection<'_>,
-) -> Result<i64, String> {
-    match schema::games::table
-        .filter(
-            schema::games::id_a
-                .eq(id)
-                .and(schema::games::char_a.eq(char_id)),
-        )
-        .or_filter(
-            schema::games::id_b
-                .eq(id)
-                .and(schema::games::char_b.eq(char_id)),
-        )
-        .count()
-        .get_result::<i64>(db)
-        .await
-    {
-        Ok(count) => Ok(count),
-        Err(_) => Err("Match count not found".to_string()),
-    }
+    #[diesel(sql_type = BigInt)]
+    count: i64,
 }
 
-
-async fn get_top_defeated(
-    id: i64,
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct PlayerTopDefeatedRow {
+    #[diesel(sql_type = SmallInt)]
     char_id: i16,
-    db: &mut crate::Connection<'_>,
-) -> Result<
-    Vec<(
-        chrono::NaiveDateTime,
-        i64,
-        String,
-        i16,
-        i64,
-        Option<i16>,
-    )>,
-    String,
-> {
-    match schema::games::table
-        .select((
-            schema::games::timestamp,
-            schema::games::id_b,
-            schema::games::name_b,
-            schema::games::char_b,
-            schema::games::value_b,
-            schema::games::control_b,
-        ))
-        .filter(
-            schema::games::id_a
-                .eq(id)
-                .and(schema::games::char_a.eq(char_id))
-                .and(schema::games::winner.eq(1))
-        )
-        .order(schema::games::value_b.desc())
-        .limit(1)
-        .union(
-            schema::games::table
-                .select((
-                    schema::games::timestamp,
-                    schema::games::id_a,
-                    schema::games::name_a,
-                    schema::games::char_a,
-                    schema::games::value_a,
-                    schema::games::control_a,
-                ))
-                .order(schema::games::value_a.desc())
-                .limit(1)
-                .filter(
-                    schema::games::id_b
-                        .eq(id)
-                        .and(schema::games::char_b.eq(char_id))
-                        .and(schema::games::winner.eq(2))
-                ),
-        )
-        //TODO use this instead when positional_order_by + limit is released
-        //.positional_order_by(OrderColumn::from(6).desc())
-        //.limit(1)
-        .load::<(
-            chrono::NaiveDateTime,
-            i64,
-            String,
-            i16,
-            i64,
-            Option<i16>,
-        )>(db)
-        .await
-    {
-        Ok(top_defeated) => Ok(top_defeated),
-        Err(_) => Err("Top defeated not found".to_string()),
-    }
+    #[diesel(sql_type = Timestamp)]
+    timestamp: chrono::NaiveDateTime,
+    #[diesel(sql_type = BigInt)]
+    opponent_id: i64,
+    #[diesel(sql_type = Text)]
+    opponent_name: String,
+    #[diesel(sql_type = SmallInt)]
+    opponent_char: i16,
+    #[diesel(sql_type = BigInt)]
+    opponent_value: i64,
+    #[diesel(sql_type = Nullable<SmallInt>)]
+    opponent_control: Option<i16>,
 }
 
-async fn get_top_rating(
-    id: i64,
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct PlayerTopRatingRow {
+    #[diesel(sql_type = SmallInt)]
     char_id: i16,
+    #[diesel(sql_type = Timestamp)]
+    timestamp: chrono::NaiveDateTime,
+    #[diesel(sql_type = BigInt)]
+    value: i64,
+    #[diesel(sql_type = Nullable<SmallInt>)]
+    control: Option<i16>,
+}
+
+async fn get_player_match_counts(
+    id: i64,
     db: &mut crate::Connection<'_>,
-) -> Result<Vec<(chrono::NaiveDateTime, i64, Option<i16>)>, String> {
-    match schema::games::table
-        .select((
-            schema::games::timestamp,
-            schema::games::value_a,
-            schema::games::control_a,
-        ))
-        .filter(
-            schema::games::id_a
-                .eq(id)
-                .and(schema::games::char_a.eq(char_id))
-        )
-        .order(schema::games::value_a.desc())
-        .limit(1)
-        .union(
-            schema::games::table
-                .select((
-                    schema::games::timestamp,
-                    schema::games::value_b,
-                    schema::games::control_b,
-                ))
-                .filter(
-                    schema::games::id_b
-                        .eq(id)
-                        .and(schema::games::char_b.eq(char_id))
-                )
-                .order(schema::games::value_b.desc())
-                .limit(1),
-        )
-        //TODO use this instead when positional_order_by + limit is released
-        //.positional_order_by(OrderColumn::from(6).desc())
-        //.limit(1)
-        .load::<(chrono::NaiveDateTime, i64, Option<i16>)>(db)
-        .await
-    {
-        Ok(top_rating) => Ok(top_rating),
-        Err(_) => Err("Top rating not found".to_string()),
+) -> Result<HashMap<i16, i32>, String> {
+    let rows = diesel::sql_query(
+        "SELECT char_id, COUNT(*)::BIGINT AS count
+         FROM (
+             SELECT char_a AS char_id FROM games WHERE id_a = $1
+             UNION ALL
+             SELECT char_b AS char_id FROM games WHERE id_b = $1
+         ) AS matches
+         GROUP BY char_id",
+    )
+    .bind::<BigInt, _>(id)
+    .get_results::<PlayerMatchCountRow>(db)
+    .await
+    .map_err(|error| format!("Could not read player match counts: {error}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.char_id, row.count as i32))
+        .collect())
+}
+
+async fn get_player_top_defeated(
+    id: i64,
+    db: &mut crate::Connection<'_>,
+) -> Result<HashMap<i16, crate::handlers::player::TopDefeated>, String> {
+    let rows = diesel::sql_query(
+        "SELECT DISTINCT ON (char_id)
+                char_id, timestamp, opponent_id, opponent_name,
+                opponent_char, opponent_value, opponent_control
+         FROM (
+             SELECT char_a AS char_id, timestamp, id_b AS opponent_id,
+                    name_b AS opponent_name, char_b AS opponent_char,
+                    value_b AS opponent_value, control_b AS opponent_control
+             FROM games
+             WHERE id_a = $1 AND winner = 1
+             UNION ALL
+             SELECT char_b, timestamp, id_a, name_a, char_a, value_a, control_a
+             FROM games
+             WHERE id_b = $1 AND winner = 2
+         ) AS wins
+         ORDER BY char_id, opponent_value DESC, timestamp DESC",
+    )
+    .bind::<BigInt, _>(id)
+    .get_results::<PlayerTopDefeatedRow>(db)
+    .await
+    .map_err(|error| format!("Could not read player top defeated: {error}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.char_id,
+                crate::handlers::player::TopDefeated {
+                    timestamp: row.timestamp.to_string(),
+                    id: row.opponent_id,
+                    name: row.opponent_name,
+                    char_short: CHAR_NAMES[row.opponent_char as usize].0.to_string(),
+                    value: row.opponent_value,
+                    control: crate::handlers::player::control_label(row.opponent_control)
+                        .to_string(),
+                },
+            )
+        })
+        .collect())
+}
+
+async fn get_player_top_ratings(
+    id: i64,
+    db: &mut crate::Connection<'_>,
+) -> Result<HashMap<i16, crate::handlers::player::TopRating>, String> {
+    let rows = diesel::sql_query(
+        "SELECT DISTINCT ON (char_id) char_id, timestamp, value, control
+         FROM (
+             SELECT char_a AS char_id, timestamp, value_a AS value, control_a AS control
+             FROM games
+             WHERE id_a = $1
+             UNION ALL
+             SELECT char_b, timestamp, value_b, control_b
+             FROM games
+             WHERE id_b = $1
+         ) AS ratings
+         ORDER BY char_id, value DESC, timestamp DESC",
+    )
+    .bind::<BigInt, _>(id)
+    .get_results::<PlayerTopRatingRow>(db)
+    .await
+    .map_err(|error| format!("Could not read player top ratings: {error}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.char_id,
+                crate::handlers::player::TopRating {
+                    timestamp: row.timestamp.to_string(),
+                    value: row.value,
+                    control: crate::handlers::player::control_label(row.control).to_string(),
+                },
+            )
+        })
+        .collect())
+}
+
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct PlayerLeaderboardRankRow {
+    #[diesel(sql_type = Text)]
+    board: String,
+    #[diesel(sql_type = Nullable<SmallInt>)]
+    char_id: Option<i16>,
+    #[diesel(sql_type = Nullable<Integer>)]
+    rank: Option<i32>,
+}
+
+pub struct PlayerLeaderboardData {
+    pub top_global: i32,
+    pub top_chars: HashMap<i16, i32>,
+    pub legend_keys: HashSet<(i64, i64)>,
+}
+
+pub async fn get_player_leaderboard_data(
+    player_id: i64,
+    db: &mut crate::Connection<'_>,
+) -> Result<PlayerLeaderboardData, String> {
+    let rows = diesel::sql_query(
+        "SELECT 'global'::TEXT AS board,
+                NULL::SMALLINT AS char_id,
+                (SELECT MIN(rank)::INTEGER
+                 FROM leaderboard_entries
+                 WHERE board = 'global'
+                   AND scope_char_id = -1
+                   AND player_id = $1) AS rank
+         UNION ALL
+         SELECT 'character'::TEXT,
+                char_id,
+                rank::INTEGER
+         FROM leaderboard_entries
+         WHERE board = 'character'
+           AND scope_char_id = char_id
+           AND player_id = $1
+         UNION ALL
+         SELECT 'legend'::TEXT,
+                char_id,
+                rank::INTEGER
+         FROM leaderboard_entries
+         WHERE board = 'legend'
+           AND scope_char_id = -1
+           AND player_id = $1",
+    )
+    .bind::<BigInt, _>(player_id)
+    .get_results::<PlayerLeaderboardRankRow>(db)
+    .await
+    .map_err(|error| format!("Could not read player leaderboard ranks: {error}"))?;
+
+    let mut top_global = 0;
+    let mut top_chars = HashMap::new();
+    let mut legend_keys = HashSet::new();
+    for row in rows {
+        match row.board.as_str() {
+            "global" => top_global = row.rank.unwrap_or(0).max(0),
+            "character" => {
+                if let (Some(char_id), Some(rank)) = (row.char_id, row.rank) {
+                    top_chars.insert(char_id, rank);
+                }
+            }
+            "legend" => {
+                if let Some(char_id) = row.char_id {
+                    legend_keys.insert((player_id, char_id as i64));
+                }
+            }
+            _ => {}
+        }
     }
+
+    Ok(PlayerLeaderboardData {
+        top_global,
+        top_chars,
+        legend_keys,
+    })
+}
+
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct LegendKeyRow {
+    #[diesel(sql_type = BigInt)]
+    player_id: i64,
+    #[diesel(sql_type = SmallInt)]
+    char_id: i16,
+}
+
+pub async fn get_legend_keys(
+    db: &mut crate::Connection<'_>,
+) -> Result<HashSet<(i64, i64)>, String> {
+    let rows = diesel::sql_query(
+        "SELECT player_id, char_id
+         FROM leaderboard_entries
+         WHERE board = 'legend' AND scope_char_id = -1",
+    )
+    .get_results::<LegendKeyRow>(db)
+    .await
+    .map_err(|error| format!("Could not read legend entries: {error}"))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.player_id, row.char_id as i64))
+        .collect())
 }
 
 /// Latest control type per (player id, character id) for a batch of players,
@@ -268,6 +630,7 @@ pub async fn get_player_response_data(
         HashMap<i16, crate::handlers::player::TopRating>,
         i32,
         Vec<(String, String)>,
+        HashSet<(i64, i64)>,
     ),
     String,
 > {
@@ -278,85 +641,24 @@ pub async fn get_player_response_data(
         }
     };
 
-    let mut match_counts = HashMap::new();
-    let mut top_chars = HashMap::new();
-    let mut top_defeated = HashMap::new();
-    let mut top_rating = HashMap::new();
+    let match_counts = get_player_match_counts(id, db).await?;
+    let top_defeated = get_player_top_defeated(id, db).await?;
+    let top_rating = get_player_top_ratings(id, db).await?;
+    let leaderboard = get_player_leaderboard_data(id, db).await?;
 
-    let top_global = 0i32;
-
-    for (player, rating) in player_char.iter() {
-        let match_count = match get_match_count(player.id, rating.char_id, db).await {
-            Ok(count) => count,
-            Err(e) => return Err(e),
-        };
-        match_counts.insert(rating.char_id, match_count as i32);
-
-        top_chars.insert(rating.char_id, 0i32);
-
-        let top_defeated_res: Vec<(
-            chrono::NaiveDateTime,
-            i64,
-            String,
-            i16,
-            i64,
-            Option<i16>,
-        )> = match get_top_defeated(id, rating.char_id, db).await {
-            Ok(res) => res,
-            Err(e) => return Err(e),
-        };
-
-        if top_defeated_res.len() > 0 {
-            let mut highest_index = 0;
-
-            if top_defeated_res.len() > 1 {
-                if top_defeated_res[0].4 < top_defeated_res[1].4 {
-                    highest_index = 1;
-                }
-            }
-
-            top_defeated.insert(
-                rating.char_id,
-                crate::handlers::player::TopDefeated {
-                    timestamp: top_defeated_res[highest_index].0.to_string(),
-                    id: top_defeated_res[highest_index].1,
-                    name: top_defeated_res[highest_index].2.clone(),
-                    char_short: CHAR_NAMES[top_defeated_res[highest_index].3 as usize]
-                        .0
-                        .to_string(),
-                    value: top_defeated_res[highest_index].4,
-                    control: crate::handlers::player::control_label(top_defeated_res[highest_index].5)
-                    .to_string(),
-                },
-            );
-        }
-
-        let top_rating_res: Vec<(chrono::NaiveDateTime, i64, Option<i16>)> =
-            match get_top_rating(id, rating.char_id, db).await {
-                Ok(res) => res,
-                Err(e) => return Err(e),
-            };
-
-        if top_rating_res.len() > 0 {
-            let mut highest_index = 0;
-
-            if top_rating_res.len() > 1 {
-                if top_rating_res[0].1 <= top_rating_res[1].1 {
-                    highest_index = 1;
-                }
-            }
-
-            top_rating.insert(
-                rating.char_id,
-                crate::handlers::player::TopRating {
-                    timestamp: top_rating_res[highest_index].0.to_string(),
-                    value: top_rating_res[highest_index].1,
-                    control: crate::handlers::player::control_label(top_rating_res[highest_index].2)
-                    .to_string(),
-                },
-            );
-        }
+    let mut top_chars = leaderboard.top_chars;
+    for (_, rating) in player_char.iter() {
+        top_chars.entry(rating.char_id).or_insert(0);
     }
+    let match_counts = player_char
+        .iter()
+        .map(|(_, rating)| {
+            (
+                rating.char_id,
+                match_counts.get(&rating.char_id).copied().unwrap_or(0),
+            )
+        })
+        .collect();
 
     let tags = match get_tags(id, db).await {
         Ok(tags) => tags,
@@ -369,9 +671,44 @@ pub async fn get_player_response_data(
         top_chars,
         top_defeated,
         top_rating,
-        top_global,
+        leaderboard.top_global,
         tags,
+        leaderboard.legend_keys,
     ))
+}
+
+#[derive(QueryableByName)]
+struct HeartbeatRow {
+    #[diesel(sql_type = Nullable<Timestamptz>)]
+    last_successful_pull: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+pub async fn record_successful_pull(
+    db: &mut crate::Connection<'_>,
+) -> Result<(), diesel::result::Error> {
+    diesel::sql_query(
+        "INSERT INTO ingestion_heartbeat (id, last_successful_pull)
+         VALUES (1, NOW())
+         ON CONFLICT (id) DO UPDATE
+         SET last_successful_pull = EXCLUDED.last_successful_pull",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn get_last_successful_pull(
+    db: &mut crate::Connection<'_>,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, diesel::result::Error> {
+    Ok(diesel::sql_query(
+        "SELECT last_successful_pull
+         FROM ingestion_heartbeat
+         WHERE id = 1",
+    )
+    .get_result::<HeartbeatRow>(db)
+    .await
+    .optional()?
+    .and_then(|row| row.last_successful_pull))
 }
 
 pub async fn get_games(
@@ -714,4 +1051,77 @@ pub async fn player_exists(db: &mut crate::Connection<'_>, player_id: i64) -> Re
     };
 
     exists
+}
+
+#[cfg(test)]
+mod leaderboard_snapshot_tests {
+    use super::{leaderboard_scope, prepare_leaderboard_snapshot};
+    use crate::responses::LeaderboardEntry;
+
+    #[test]
+    fn leaderboard_keys_map_to_the_expected_snapshot_scope() {
+        assert_eq!(leaderboard_scope("leaderboard_all").unwrap(), ("global", -1));
+        assert_eq!(leaderboard_scope("leaderboard_legend").unwrap(), ("legend", -1));
+        assert_eq!(
+            leaderboard_scope("leaderboard_char_3").unwrap(),
+            ("character", 3)
+        );
+        assert!(leaderboard_scope("leaderboard_char_99").is_err());
+        assert!(leaderboard_scope("unexpected").is_err());
+    }
+
+    #[test]
+    fn official_entries_are_prepared_with_player_and_character_data() {
+        let json = serde_json::to_string(&[LeaderboardEntry {
+            rank: 7,
+            player_id: "123456789".to_owned(),
+            player_name: "Player".to_owned(),
+            char_id: 3,
+            rating: 10_000_123,
+        }])
+        .unwrap();
+        let prepared = prepare_leaderboard_snapshot(
+            "leaderboard_char_3",
+            &json,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+
+        assert_eq!(prepared.snapshot.board, "character");
+        assert_eq!(prepared.snapshot.scope_char_id, 3);
+        assert_eq!(prepared.entries.len(), 1);
+        assert_eq!(prepared.entries[0].rank, 7);
+        assert_eq!(prepared.entries[0].player_id, 123456789);
+        assert_eq!(prepared.entries[0].char_id, 3);
+        assert_eq!(prepared.entries[0].rating, 10_000_123);
+    }
+
+    #[test]
+    fn malformed_or_mismatched_leaderboard_entries_are_rejected() {
+        let invalid_id = r#"[{"rank":1,"player_id":"not-an-id","player_name":"Player","char_id":3,"rating":1000}]"#;
+        assert!(prepare_leaderboard_snapshot(
+            "leaderboard_char_3",
+            invalid_id,
+            chrono::Utc::now(),
+        )
+        .is_err());
+
+        let mismatched_character = r#"[{"rank":1,"player_id":"123","player_name":"Player","char_id":4,"rating":1000}]"#;
+        assert!(prepare_leaderboard_snapshot(
+            "leaderboard_char_3",
+            mismatched_character,
+            chrono::Utc::now(),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn empty_leaderboard_snapshots_are_rejected() {
+        assert!(prepare_leaderboard_snapshot(
+            "leaderboard_all",
+            "[]",
+            chrono::Utc::now(),
+        )
+        .is_err());
+    }
 }

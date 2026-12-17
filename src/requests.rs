@@ -113,10 +113,51 @@ pub fn generate_player_avatar_request(
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct ReplayQueryParams {
+    pub min_rank: i64,
+    pub max_rank: i64,
+    pub min_floor: i64,
+    pub max_floor: i64,
+    pub char_1: i64,
+    pub char_2: i64,
+    pub winner: i64,
+    pub platforms: i64,
+}
+
+impl Default for ReplayQueryParams {
+    fn default() -> Self {
+        Self {
+            min_rank: 0,  // No Rank
+            max_rank: 22, // Currently 22 for Vanquisher 3 Vindex
+            min_floor: 0,
+            max_floor: 99,
+            char_1: -1,
+            char_2: -1,
+            winner: 0,
+            platforms: 6, //All
+        }
+    }
+}
+
 pub fn generate_replay_request(
     index: usize,
     replays_per_page: usize,
     token: &str,
+) -> Request<ReplayRequest> {
+    generate_replay_request_with_query(
+        index,
+        replays_per_page,
+        token,
+        ReplayQueryParams::default(),
+    )
+}
+
+pub fn generate_replay_request_with_query(
+    index: usize,
+    replays_per_page: usize,
+    token: &str,
+    params: ReplayQueryParams,
 ) -> Request<ReplayRequest> {
     Request {
         header: RequestHeader {
@@ -134,20 +175,20 @@ pub fn generate_replay_request(
             query: ReplayQuery {
                 int1: -1,
                 int2: 0,
-                min_rank: 0,  // No Rank
-                max_rank: 22, // Currently 22 for Vanquisher 3 Vindex
-                min_floor: 0,
-                max_floor: 99,
+                min_rank: params.min_rank,
+                max_rank: params.max_rank,
+                min_floor: params.min_floor,
+                max_floor: params.max_floor,
                 seq1: vec![],
-                char_1: -1,
-                char_2: -1,
+                char_1: params.char_1,
+                char_2: params.char_2,
                 control_type_1: -1, // Any control type
                 control_type_2: -1,
-                winner: 0,
+                winner: params.winner,
                 int5: 0,
                 int6: 7, // Ranked Matches Only (I think)
             },
-            platforms: 6, //All
+            platforms: params.platforms,
         },
     }
 }

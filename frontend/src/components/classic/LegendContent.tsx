@@ -38,7 +38,10 @@ export async function LegendContent() {
           <UpdateCountdown
             updateAt={result.lastUpdateMs + 3_600_000}
             renderedAt={Date.now()}
+            lastUpdateAt={result.lastUpdateMs}
+            language={language}
             label={messages.ladder.nextUpdate}
+            lastUpdateLabel={messages.ladder.lastUpdate}
             updating={messages.ladder.updating}
           />
         )}

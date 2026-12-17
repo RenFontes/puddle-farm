@@ -87,7 +87,10 @@ export async function LadderRankingContent({
                   includeHours
                   updateAt={result.lastUpdateMs + ONE_DAY_MS}
                   renderedAt={Date.now()}
+                  lastUpdateAt={result.lastUpdateMs}
+                  language={language}
                   label={messages.nextUpdate}
+                  lastUpdateLabel={messages.lastUpdate}
                   updating={messages.updating}
                 />
               </div>

@@ -127,6 +127,7 @@ export const en = {
     count: "Players shown",
     backToTop: "BACK TO TOP",
     nextUpdate: "Next update in:",
+    lastUpdate: "Last update:",
     updating: "Updating...",
   },
   player: {

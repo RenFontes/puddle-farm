@@ -17,6 +17,8 @@ describe("UpdateCountdown", () => {
       <UpdateCountdown
         updateAt={Number(parseUtcTimestamp("2025-12-31 00:00:01")) + ONE_DAY_MS}
         renderedAt={Date.now()}
+        lastUpdateAt={Date.now()}
+        language="en"
         includeHours
       />,
     );
@@ -28,6 +30,8 @@ describe("UpdateCountdown", () => {
       <UpdateCountdown
         updateAt={Number(parseUtcTimestamp("2025-12-30 00:00:00")) + ONE_DAY_MS}
         renderedAt={Date.now()}
+        lastUpdateAt={Date.now()}
+        language="en"
         includeHours
       />,
     );
@@ -39,9 +43,29 @@ describe("UpdateCountdown", () => {
       <UpdateCountdown
         updateAt={Number(parseUtcTimestamp("2025-12-31 23:00:01")) + 3600_000}
         renderedAt={Date.now()}
+        lastUpdateAt={Date.now()}
+        language="en"
         includeHours
       />,
     );
     expect(screen.getByText("Next update in: 0:00:01")).toBeDefined();
+  });
+
+  test("shows the last update time before the next update", () => {
+    const now = Date.now();
+    render(
+      <UpdateCountdown
+        updateAt={now + ONE_DAY_MS}
+        renderedAt={now}
+        lastUpdateAt={now - 5 * 60_000}
+        language="en"
+        includeHours
+      />,
+    );
+    const lastUpdate = screen.getByText(/Last update:/);
+    expect(lastUpdate.textContent).toBe("Last update: 5 minutes ago");
+    expect(lastUpdate.querySelector("time")?.getAttribute("dateTime")).toBe(
+      new Date(now - 5 * 60_000).toISOString(),
+    );
   });
 });

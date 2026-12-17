@@ -129,6 +129,7 @@ export const ko = {
     count: "표시 중인 플레이어",
     backToTop: "맨 위로",
     nextUpdate: "다음 갱신까지:",
+    lastUpdate: "마지막 갱신:",
     updating: "갱신 중...",
   },
   player: {

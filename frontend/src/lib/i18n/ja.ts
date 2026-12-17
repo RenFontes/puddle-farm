@@ -121,6 +121,7 @@ export const ja: Messages = {
     count: "表示中のプレイヤー数",
     backToTop: "ページ上部へ",
     nextUpdate: "次回更新まで：",
+    lastUpdate: "前回の更新：",
     updating: "更新中…",
     headingAccent: "PLAYERS",
     section: "01 / RANKING",

@@ -11,15 +11,10 @@ const units = [
   ["minute", 60 * 1000],
 ] as const;
 
-export function formatRelativeTime(
-  timestamp: string,
+function formatElapsedTime(
+  elapsed: number,
   language: Language,
-  now: number,
 ): string {
-  const date = utcDate(timestamp);
-  if (!date) return timestamp;
-
-  const elapsed = Math.max(0, now - date.getTime());
   const [unit, duration] = units.find(([, size]) => elapsed >= size) ?? [
     "second",
     1000,
@@ -30,4 +25,22 @@ export function formatRelativeTime(
     -amount,
     unit,
   );
+}
+
+export function formatRelativeTime(
+  timestamp: string,
+  language: Language,
+  now: number,
+): string {
+  const date = utcDate(timestamp);
+  if (!date) return timestamp;
+  return formatElapsedTime(Math.max(0, now - date.getTime()), language);
+}
+
+export function formatRelativeTimeFromMs(
+  timestampMs: number,
+  language: Language,
+  now: number,
+): string {
+  return formatElapsedTime(Math.max(0, now - timestampMs), language);
 }

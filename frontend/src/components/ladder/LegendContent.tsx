@@ -95,7 +95,10 @@ export async function LadderLegendContent({
             <UpdateCountdown
               updateAt={result.lastUpdateMs + 3_600_000}
               renderedAt={Date.now()}
+              lastUpdateAt={result.lastUpdateMs}
+              language={language}
               label={messages.nextUpdate}
+              lastUpdateLabel={messages.lastUpdate}
               updating={messages.updating}
             />
           </div>

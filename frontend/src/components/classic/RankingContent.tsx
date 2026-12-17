@@ -48,7 +48,10 @@ export async function RankingContent({
           includeHours
           updateAt={result.lastUpdateMs + ONE_DAY_MS}
           renderedAt={Date.now()}
+          lastUpdateAt={result.lastUpdateMs}
+          language={language}
           label={messages.ladder.nextUpdate}
+          lastUpdateLabel={messages.ladder.lastUpdate}
           updating={messages.ladder.updating}
         />
       )}

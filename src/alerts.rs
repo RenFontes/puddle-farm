@@ -85,6 +85,7 @@ fn send_mail_blocking(
     );
 
     let mut child = Command::new(mailer)
+        .arg("--timeout=20")
         .arg("--")
         .arg(to)
         .stdin(Stdio::piped())

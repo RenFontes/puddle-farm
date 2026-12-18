@@ -165,6 +165,47 @@ struct LeaderboardUpdateRow {
     updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+async fn build_leaderboard_response(
+    rows: Vec<LeaderboardQueryRow>,
+    updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    db: &mut crate::Connection<'_>,
+) -> Result<crate::handlers::top::RankResponse, String> {
+    let updated_at =
+        updated_at.map(|updated_at| updated_at.format("%Y-%m-%d %H:%M:%S").to_string());
+
+    let player_ids: HashSet<i64> = rows.iter().map(|row| row.player_id).collect();
+    let tags = if player_ids.is_empty() {
+        HashMap::new()
+    } else {
+        get_tags_from_player_list(player_ids, db).await.unwrap_or_default()
+    };
+
+    let ranks = rows
+        .into_iter()
+        .map(|row| crate::handlers::top::PlayerRankResponse {
+            rank: row.rank,
+            id: row.player_id,
+            name: row.player_name,
+            rating: row.rating,
+            char_short: CHAR_NAMES[row.char_id as usize].0.to_owned(),
+            char_long: CHAR_NAMES[row.char_id as usize].1.to_owned(),
+            is_legend: row.is_legend,
+            control: crate::handlers::player::control_label(row.control).to_owned(),
+            tags: tags
+                .get(&row.player_id)
+                .into_iter()
+                .flatten()
+                .map(|(tag, style)| crate::handlers::top::TagResponse {
+                    tag: tag.clone(),
+                    style: style.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+
+    Ok(crate::handlers::top::RankResponse { ranks, last_update: updated_at })
+}
+
 pub async fn get_leaderboard(
     board: &str,
     scope_char_id: i16,
@@ -223,40 +264,83 @@ pub async fn get_leaderboard(
         .optional()
         .map_err(|error| format!("Could not read leaderboard update time: {error}"))?
         .and_then(|row| row.updated_at),
-    }
-    .map(|updated_at| updated_at.format("%Y-%m-%d %H:%M:%S").to_string());
-
-    let player_ids: HashSet<i64> = rows.iter().map(|row| row.player_id).collect();
-    let tags = if player_ids.is_empty() {
-        HashMap::new()
-    } else {
-        get_tags_from_player_list(player_ids, db).await.unwrap_or_default()
     };
 
-    let ranks = rows
-        .into_iter()
-        .map(|row| crate::handlers::top::PlayerRankResponse {
-            rank: row.rank,
-            id: row.player_id,
-            name: row.player_name,
-            rating: row.rating,
-            char_short: CHAR_NAMES[row.char_id as usize].0.to_owned(),
-            char_long: CHAR_NAMES[row.char_id as usize].1.to_owned(),
-            is_legend: row.is_legend,
-            control: crate::handlers::player::control_label(row.control).to_owned(),
-            tags: tags
-                .get(&row.player_id)
-                .into_iter()
-                .flatten()
-                .map(|(tag, style)| crate::handlers::top::TagResponse {
-                    tag: tag.clone(),
-                    style: style.clone(),
-                })
-                .collect(),
-        })
-        .collect();
+    build_leaderboard_response(rows, updated_at, db).await
+}
 
-    Ok(crate::handlers::top::RankResponse { ranks, last_update: updated_at })
+pub async fn get_aggregated_leaderboard(
+    count: i64,
+    offset: i64,
+    control: Option<i16>,
+    db: &mut crate::Connection<'_>,
+) -> Result<crate::handlers::top::RankResponse, String> {
+    let rows = diesel::sql_query(
+        "WITH character_entries AS (
+             SELECT entry.player_id,
+                    entry.player_name,
+                    entry.rating,
+                    entry.char_id,
+                    rating.control,
+                    EXISTS (
+                        SELECT 1
+                        FROM leaderboard_entries AS legend
+                        WHERE legend.board = 'legend'
+                          AND legend.scope_char_id = -1
+                          AND legend.player_id = entry.player_id
+                          AND legend.char_id = entry.char_id
+                    ) AS is_legend
+             FROM leaderboard_entries AS entry
+             LEFT JOIN player_ratings AS rating
+               ON rating.id = entry.player_id AND rating.char_id = entry.char_id
+             WHERE entry.board = 'character'
+               AND ($3::SMALLINT IS NULL OR rating.control = $3)
+         ),
+         best_entries AS (
+             SELECT DISTINCT ON (player_id)
+                    player_id,
+                    player_name,
+                    rating,
+                    char_id,
+                    control,
+                    is_legend
+             FROM character_entries
+             ORDER BY player_id, rating DESC, char_id ASC
+         )
+         SELECT ROW_NUMBER() OVER (
+                    ORDER BY rating DESC, player_name ASC, player_id ASC
+                ) AS rank,
+                player_id,
+                player_name,
+                rating,
+                char_id,
+                is_legend,
+                control,
+                (SELECT MAX(updated_at)
+                 FROM leaderboard_snapshots
+                 WHERE board = 'character') AS updated_at
+         FROM best_entries
+         ORDER BY rating DESC, player_name ASC, player_id ASC
+         LIMIT $1 OFFSET $2",
+    )
+    .bind::<BigInt, _>(count)
+    .bind::<BigInt, _>(offset)
+    .bind::<Nullable<SmallInt>, _>(control)
+    .get_results::<LeaderboardQueryRow>(db)
+    .await
+    .map_err(|error| format!("Could not read aggregated leaderboard: {error}"))?;
+
+    let updated_at = diesel::sql_query(
+        "SELECT MAX(updated_at) AS updated_at
+         FROM leaderboard_snapshots
+         WHERE board = 'character'",
+    )
+    .get_result::<LeaderboardUpdateRow>(db)
+    .await
+    .map_err(|error| format!("Could not read aggregated leaderboard update time: {error}"))?
+    .updated_at;
+
+    build_leaderboard_response(rows, updated_at, db).await
 }
 
 pub async fn set_player_rating(

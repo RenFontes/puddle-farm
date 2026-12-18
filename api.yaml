@@ -110,6 +110,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RankResponse'
+  /top_global_aggregated:
+    get:
+      summary: Get an aggregated global ranking from every character leaderboard
+      parameters:
+        - in: query
+          name: count
+          schema:
+            type: integer
+            format: int32
+            default: 100
+          required: false
+          description: Number of players to return (default 100)
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            format: int32
+            default: 0
+          required: false
+          description: Number of players to skip (default 0)
+        - in: query
+          name: control
+          schema:
+            type: string
+            enum: [Classic, Nexus]
+          required: false
+          description: Filter players by their latest control type for the selected character
+      responses:
+        '200':
+          description: Successfully returned the aggregated global ranking
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RankResponse'
+        '400':
+          description: Unsupported control filter
   /top_char/{char_id}:
     get:
       summary: Get top ranked players for a specific character

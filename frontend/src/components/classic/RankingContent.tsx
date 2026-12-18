@@ -5,7 +5,7 @@ import type { Pagination } from "../../lib/pagination";
 import type { RankingControl } from "../../lib/ranking-control";
 import { computeShowNext } from "../../lib/rankings";
 import { ApiError } from "../../lib/server/api";
-import { getRanking } from "../../lib/server/rankings";
+import { getAggregatedRanking, getRanking } from "../../lib/server/rankings";
 import { getRequestPresentation } from "../../lib/server/site-preferences";
 import { ONE_HOUR_MS } from "../../utils/time";
 import { ControlFilter } from "./ControlFilter";
@@ -17,16 +17,20 @@ export async function RankingContent({
   pagination,
   character,
   control,
+  aggregated = false,
 }: {
   pagination: Pagination;
   character?: string;
   control?: RankingControl | null;
+  aggregated?: boolean;
 }) {
   const { language } = await getRequestPresentation();
   const messages = getClassicMessages(language);
   let result: Awaited<ReturnType<typeof getRanking>>;
   try {
-    result = await getRanking(pagination, character, control);
+    result = aggregated
+      ? await getAggregatedRanking(pagination, control)
+      : await getRanking(pagination, character, control);
   } catch (error) {
     // Unknown characters redirect to Legend.
     if (error instanceof ApiError && error.status === 404) redirect("/");
@@ -37,9 +41,11 @@ export async function RankingContent({
       </Typography>
     );
   }
-  const base = character
-    ? `/top/${encodeURIComponent(character)}`
-    : "/top_global";
+  const base = aggregated
+    ? "/top_global_aggregated"
+    : character
+      ? `/top/${encodeURIComponent(character)}`
+      : "/top_global";
   const paginationProps = {
     base,
     pagination,

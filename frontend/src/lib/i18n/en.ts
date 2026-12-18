@@ -71,6 +71,10 @@ export const en = {
     globalAccent: "RANKINGS",
     globalTitle: "Global rankings",
     globalDescription: "Guilty Gear Strive global player rankings and ratings.",
+    aggregatedTitle: "Aggregated rankings",
+    aggregatedDescription:
+      "Guilty Gear Strive aggregated rankings across all character leaderboards.",
+    aggregatedTable: "Aggregated leaderboard",
     characterRankings: "Character rankings",
     characterDescription:
       "Guilty Gear Strive character leaderboards and top player ratings.",

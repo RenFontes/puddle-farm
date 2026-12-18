@@ -67,6 +67,10 @@ export const ja: Messages = {
     globalTitle: "総合ランキング",
     globalDescription:
       "ギルティギア ストライヴの総合プレイヤーランキングとレーティングです。",
+    aggregatedTitle: "集計ランキング",
+    aggregatedDescription:
+      "全キャラクターのランキングを集計したギルティギア ストライヴのランキングです。",
+    aggregatedTable: "集計ランキング",
     characterRankings: "キャラクターランキング",
     characterDescription:
       "ギルティギア ストライヴのキャラクター別ランキングです。",

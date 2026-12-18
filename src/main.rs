@@ -255,6 +255,23 @@ async fn top_char(
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
 }
 
+async fn top_global_aggregated(
+    State(pools): State<AppState>,
+    Query(params): Query<RankingParams>,
+) -> Result<Json<handlers::top::RankResponse>, (StatusCode, String)> {
+    let (count, offset) = ranking_pagination(&params)?;
+    let control = ranking_control(&params)?;
+    let mut db = pools
+        .db_pool
+        .get()
+        .await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    db::get_aggregated_leaderboard(count, offset, control, &mut db)
+        .await
+        .map(Json)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
+}
+
 async fn characters() -> Result<Json<Vec<(&'static str, &'static str)>>, (StatusCode, String)> {
     Ok(Json(CHAR_NAMES.to_vec()))
 }
@@ -1043,6 +1060,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .route("/api/top_legend", get(top_legend))
                 .route("/api/top", get(top))
                 .route("/api/top_char/:char_id", get(top_char))
+                .route("/api/top_global_aggregated", get(top_global_aggregated))
                 .route("/api/characters", get(characters))
                 .route("/api/player/search", get(player_search))
                 .route("/api/rating_sync/:player_id", get(rating_sync))

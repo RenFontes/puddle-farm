@@ -29,3 +29,19 @@ export async function getRanking(
     await readJson<RankResponse>(`${endpoint}?${query.toString()}`),
   );
 }
+
+export async function getAggregatedRanking(
+  { count, offset }: Pagination,
+  control?: RankingControl | null,
+) {
+  const query = new URLSearchParams({
+    count: String(count),
+    offset: String(offset),
+  });
+  if (control) query.set("control", control.toLowerCase());
+  return normalizeRanking(
+    await readJson<RankResponse>(
+      `/top_global_aggregated?${query.toString()}`,
+    ),
+  );
+}

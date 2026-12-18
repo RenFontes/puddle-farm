@@ -73,6 +73,10 @@ export const ko = {
     globalTitle: "전체 랭킹",
     globalDescription:
       "길티기어 스트라이브 전체 플레이어의 랭킹과 레이팅입니다.",
+    aggregatedTitle: "집계 랭킹",
+    aggregatedDescription:
+      "모든 캐릭터 랭킹을 집계한 길티기어 스트라이브 랭킹입니다.",
+    aggregatedTable: "집계 랭킹",
     characterRankings: "캐릭터 랭킹",
     characterDescription:
       "길티기어 스트라이브 캐릭터별 플레이어 랭킹과 레이팅입니다.",

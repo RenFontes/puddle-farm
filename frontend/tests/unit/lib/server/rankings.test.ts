@@ -1,4 +1,7 @@
-import { getRanking } from "../../../../src/lib/server/rankings";
+import {
+  getAggregatedRanking,
+  getRanking,
+} from "../../../../src/lib/server/rankings";
 
 jest.mock("server-only", () => ({}));
 afterEach(() => jest.restoreAllMocks());
@@ -131,6 +134,27 @@ describe("getRanking", () => {
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringMatching(
         /\/api\/top_char\/SO\?count=50&offset=100&control=nexus$/,
+      ),
+      expect.anything(),
+    );
+  });
+
+  test("requests the hidden aggregated leaderboard with its control filter", async () => {
+    const fetchSpy = jest
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        jest.fn().mockResolvedValue({
+          status: 200,
+          ok: true,
+          text: () => Promise.resolve(JSON.stringify({ ranks: [] })),
+        }),
+      );
+
+    await getAggregatedRanking({ count: 100, offset: 200 }, "Classic");
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /\/api\/top_global_aggregated\?count=100&offset=200&control=classic$/,
       ),
       expect.anything(),
     );

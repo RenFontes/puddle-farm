@@ -60,9 +60,7 @@ export async function RankingContent({
           updating={messages.ladder.updating}
         />
       )}
-      {character && (
-        <ControlFilter base={base} control={control} language={language} />
-      )}
+      <ControlFilter base={base} control={control} language={language} />
       <RankingPagination {...paginationProps} position="top" />
       <RankingTable ranks={result.ranks} />
       <RankingPagination {...paginationProps} position="bottom" />

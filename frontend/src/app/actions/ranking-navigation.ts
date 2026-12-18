@@ -26,6 +26,6 @@ export async function selectRankingCharacter(form: FormData): Promise<void> {
         `/top/${encodeURIComponent(character as string)}`,
         control,
       )
-    : "/top_global";
+    : withRankingControl("/top_global", control);
   redirect(path);
 }

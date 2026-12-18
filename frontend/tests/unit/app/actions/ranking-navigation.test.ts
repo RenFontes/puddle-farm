@@ -59,4 +59,7 @@ it("preserves a valid control filter and ignores invalid ones", async () => {
     "redirect:/top/KY?control=nexus",
   );
   await expect(select("KY", "Unknown")).rejects.toThrow("redirect:/top/KY");
+  await expect(select("", "Classic")).rejects.toThrow(
+    "redirect:/top_global?control=classic",
+  );
 });

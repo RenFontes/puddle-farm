@@ -4,6 +4,7 @@ import { RankingContent } from "../../../components/classic/RankingContent";
 import { LadderRankingContent } from "../../../components/ladder/RankingContent";
 import { getPageCopy } from "../../../lib/i18n/classic";
 import type { PageSearchParams } from "../../../lib/pagination";
+import { parseRankingControl } from "../../../lib/ranking-control";
 import { resolveRankingRoute } from "../../../lib/server/ranking-route";
 import { getRequestPresentation } from "../../../lib/server/site-preferences";
 import { localizedMetadata } from "../../../lib/server-metadata";
@@ -36,12 +37,14 @@ export default async function GlobalRankingPage({
     route.pagination,
     query,
   );
+  const control = parseRankingControl(query.control);
   const presentation = await getRequestPresentation();
   if (presentation.design === "ladder")
     return (
       <LadderRankingContent
         pagination={pagination}
         language={presentation.language}
+        control={control}
       />
     );
   return (
@@ -51,7 +54,7 @@ export default async function GlobalRankingPage({
           ? presentation.messages.ladder.globalTitle
           : "Top Players"}
       </PageHeading>
-      <RankingContent pagination={pagination} />
+      <RankingContent pagination={pagination} control={control} />
     </>
   );
 }

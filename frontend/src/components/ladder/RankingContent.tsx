@@ -84,13 +84,7 @@ export async function LadderRankingContent({
           character={character}
           control={control}
         />
-        {character && (
-          <ControlFilter
-            base={base}
-            control={control}
-            language={language}
-          />
-        )}
+        <ControlFilter base={base} control={control} language={language} />
         {!result ? (
           <p className={styles.error} role="alert">
             {messages.error}

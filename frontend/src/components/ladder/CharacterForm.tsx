@@ -32,7 +32,7 @@ export function CharacterForm({
                 `/top/${encodeURIComponent(character)}`,
                 control,
               )
-            : "/top_global";
+            : withRankingControl("/top_global", control);
         startTransition(() => router.push(path));
       }}
     >

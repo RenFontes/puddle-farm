@@ -136,6 +136,13 @@ paths:
             default: 0
           required: false
           description: Number of players to skip (default 0)
+        - in: query
+          name: control
+          schema:
+            type: string
+            enum: [Classic, Nexus]
+          required: false
+          description: Filter players by their latest control type for this character
       responses:
         '200':
           description: Successfully returned top ranked players for the character
@@ -143,6 +150,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RankResponse'
+        '400':
+          description: Unsupported control filter
         '404':
           description: Character not found
   /characters:

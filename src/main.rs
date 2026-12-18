@@ -170,9 +170,10 @@ async fn player_history(
 struct RankingParams {
     count: Option<i64>,
     offset: Option<i64>,
+    control: Option<String>,
 }
 
-fn ranking_pagination(params: RankingParams) -> Result<(i64, i64), (StatusCode, String)> {
+fn ranking_pagination(params: &RankingParams) -> Result<(i64, i64), (StatusCode, String)> {
     let count = params.count.unwrap_or(100);
     let offset = params.offset.unwrap_or(0);
     if count <= 0 || offset < 0 {
@@ -184,17 +185,30 @@ fn ranking_pagination(params: RankingParams) -> Result<(i64, i64), (StatusCode, 
     Ok((count.min(1000), offset))
 }
 
+fn ranking_control(params: &RankingParams) -> Result<Option<i16>, (StatusCode, String)> {
+    match params.control.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(value) if value.eq_ignore_ascii_case("classic") => Ok(Some(0)),
+        Some(value) if value.eq_ignore_ascii_case("nexus") => Ok(Some(1)),
+        Some(value) => Err((
+            StatusCode::BAD_REQUEST,
+            format!("Unsupported control filter: {value}"),
+        )),
+    }
+}
+
 async fn top_legend(
     State(pools): State<AppState>,
     Query(params): Query<RankingParams>,
 ) -> Result<Json<handlers::top::RankResponse>, (StatusCode, String)> {
-    let (count, offset) = ranking_pagination(params)?;
+    let (count, offset) = ranking_pagination(&params)?;
+    let control = ranking_control(&params)?;
     let mut db = pools
         .db_pool
         .get()
         .await
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
-    db::get_leaderboard("legend", -1, count, offset, &mut db)
+    db::get_leaderboard("legend", -1, count, offset, control, &mut db)
         .await
         .map(Json)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
@@ -204,13 +218,14 @@ async fn top(
     State(pools): State<AppState>,
     Query(params): Query<RankingParams>,
 ) -> Result<Json<handlers::top::RankResponse>, (StatusCode, String)> {
-    let (count, offset) = ranking_pagination(params)?;
+    let (count, offset) = ranking_pagination(&params)?;
+    let control = ranking_control(&params)?;
     let mut db = pools
         .db_pool
         .get()
         .await
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
-    db::get_leaderboard("global", -1, count, offset, &mut db)
+    db::get_leaderboard("global", -1, count, offset, control, &mut db)
         .await
         .map(Json)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
@@ -227,13 +242,14 @@ async fn top_char(
     else {
         return Err((StatusCode::NOT_FOUND, "Character not found".to_string()));
     };
-    let (count, offset) = ranking_pagination(params)?;
+    let (count, offset) = ranking_pagination(&params)?;
+    let control = ranking_control(&params)?;
     let mut db = pools
         .db_pool
         .get()
         .await
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
-    db::get_leaderboard("character", char_id as i16, count, offset, &mut db)
+    db::get_leaderboard("character", char_id as i16, count, offset, control, &mut db)
         .await
         .map(Json)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
@@ -675,6 +691,31 @@ const INGESTION_UNHEALTHY_MESSAGE: &str = "No new matches. Maintenance?";
 
 fn replay_pull_is_stale(now: i64, last_successful_pull: i64) -> bool {
     now.saturating_sub(last_successful_pull) > REPLAY_PULL_HEALTH_TIMEOUT_SECONDS
+}
+
+#[cfg(test)]
+mod ranking_filter_tests {
+    use super::{ranking_control, RankingParams};
+
+    #[test]
+    fn parses_supported_control_filters_case_insensitively() {
+        let classic = RankingParams { control: Some("classic".to_owned()), ..Default::default() };
+        let nexus = RankingParams { control: Some("Nexus".to_owned()), ..Default::default() };
+        assert_eq!(ranking_control(&classic).unwrap(), Some(0));
+        assert_eq!(ranking_control(&nexus).unwrap(), Some(1));
+        assert_eq!(ranking_control(&RankingParams::default()).unwrap(), None);
+        assert_eq!(
+            ranking_control(&RankingParams { control: Some(String::new()), ..Default::default() })
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_control_filters() {
+        let invalid = RankingParams { control: Some("Unknown".to_owned()), ..Default::default() };
+        assert!(ranking_control(&invalid).is_err());
+    }
 }
 
 #[cfg(test)]

@@ -170,6 +170,7 @@ pub async fn get_leaderboard(
     scope_char_id: i16,
     count: i64,
     offset: i64,
+    control: Option<i16>,
     db: &mut crate::Connection<'_>,
 ) -> Result<crate::handlers::top::RankResponse, String> {
     let rows = diesel::sql_query(
@@ -195,6 +196,7 @@ pub async fn get_leaderboard(
          LEFT JOIN player_ratings AS rating
            ON rating.id = entry.player_id AND rating.char_id = entry.char_id
          WHERE entry.board = $1 AND entry.scope_char_id = $2
+           AND ($5::SMALLINT IS NULL OR rating.control = $5)
          ORDER BY entry.rank ASC
          LIMIT $3 OFFSET $4",
     )
@@ -202,6 +204,7 @@ pub async fn get_leaderboard(
     .bind::<SmallInt, _>(scope_char_id)
     .bind::<BigInt, _>(count)
     .bind::<BigInt, _>(offset)
+    .bind::<Nullable<SmallInt>, _>(control)
     .get_results::<LeaderboardQueryRow>(db)
     .await
     .map_err(|error| format!("Could not read leaderboard: {error}"))?;

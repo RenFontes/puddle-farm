@@ -13,6 +13,8 @@ GGST_API_INTERNAL_URL=http://127.0.0.1:8001 npm start
 Open http://localhost:3000. The development server proxies `/api` to Rust.
 Server-side API requests use `GGST_API_INTERNAL_URL` with the `/api` prefix.
 `NEXT_PUBLIC_GGST_API_ENDPOINT` configures the browser API URL at build time.
+To develop against a deployed backend, put its public origin (for example
+`https://puddle.komu.blog`) in `GGST_API_INTERNAL_URL` inside `.env.local`.
 
 ## Language and design
 

@@ -1,6 +1,10 @@
 import { Box, Button, TextField } from "@mui/material";
 import { getClassicMessages } from "../../lib/i18n/classic";
 import { type Pagination, rankingPath } from "../../lib/pagination";
+import {
+  type RankingControl,
+  withRankingControl,
+} from "../../lib/ranking-control";
 import { computePageInput, computePrevPage } from "../../lib/rankings";
 import { getRequestPresentation } from "../../lib/server/site-preferences";
 import { LinkButton } from "./LinkButton";
@@ -10,11 +14,13 @@ export async function RankingPagination({
   pagination,
   showNext,
   position,
+  control,
 }: {
   base: string;
   pagination: Pagination;
   showNext: boolean;
   position: "top" | "bottom";
+  control?: RankingControl | null;
 }) {
   const { language } = await getRequestPresentation();
   const messages = getClassicMessages(language);
@@ -37,11 +43,21 @@ export async function RankingPagination({
         my: 2,
       }}
     >
-      <LinkButton href={rankingPath(base, computePrevPage(count, offset))}>
+      <LinkButton
+        href={withRankingControl(
+          rankingPath(base, computePrevPage(count, offset)),
+          control,
+        )}
+      >
         {messages.ladder.prev}
       </LinkButton>
       {showNext && Number.isSafeInteger(offset + count) && (
-        <LinkButton href={rankingPath(base, { count, offset: offset + count })}>
+        <LinkButton
+          href={withRankingControl(
+            rankingPath(base, { count, offset: offset + count }),
+            control,
+          )}
+        >
           {messages.ladder.next}
         </LinkButton>
       )}
@@ -69,6 +85,13 @@ export async function RankingPagination({
           }}
           sx={{ width: 80, mx: 1 }}
         />
+        {control && (
+          <input
+            type="hidden"
+            name="control"
+            value={control.toLowerCase()}
+          />
+        )}
         <Button type="submit">{messages.ladder.go}</Button>
       </Box>
     </Box>

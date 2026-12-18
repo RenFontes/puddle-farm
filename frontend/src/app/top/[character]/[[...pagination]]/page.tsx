@@ -5,6 +5,7 @@ import { LadderRankingContent } from "../../../../components/ladder/RankingConte
 import { getPageCopy } from "../../../../lib/i18n/classic";
 import { characterLabel } from "../../../../lib/ladder-characters";
 import type { PageSearchParams } from "../../../../lib/pagination";
+import { parseRankingControl } from "../../../../lib/ranking-control";
 import { getCharacters } from "../../../../lib/server/characters";
 import { resolveRankingRoute } from "../../../../lib/server/ranking-route";
 import { getRequestPresentation } from "../../../../lib/server/site-preferences";
@@ -53,6 +54,7 @@ export default async function CharacterRankingPage({
     route.pagination,
     query,
   );
+  const control = parseRankingControl(query.control);
   const name = await characterName(route.character);
   const presentation = await getRequestPresentation();
   if (presentation.design === "ladder")
@@ -62,6 +64,7 @@ export default async function CharacterRankingPage({
         character={route.character}
         name={characterLabel(route.character, name, presentation.language)}
         language={presentation.language}
+        control={control}
       />
     );
   return (
@@ -71,7 +74,11 @@ export default async function CharacterRankingPage({
           ? `${characterLabel(route.character, name, "ja")} ${presentation.messages.ladder.characterRankings}`
           : `${name} Leaderboard`}
       </PageHeading>
-      <RankingContent pagination={pagination} character={route.character} />
+      <RankingContent
+        pagination={pagination}
+        character={route.character}
+        control={control}
+      />
     </>
   );
 }

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { RankResponse } from "../../interfaces/API";
 import type { Pagination } from "../pagination";
+import type { RankingControl } from "../ranking-control";
 import { normalizeRanking } from "../rankings";
 import { readJson } from "./api";
 
@@ -14,11 +15,17 @@ export async function getLegendRanking() {
 export async function getRanking(
   { count, offset }: Pagination,
   character?: string,
+  control?: RankingControl | null,
 ) {
   const endpoint = character
     ? `/top_char/${encodeURIComponent(character)}`
     : "/top";
+  const query = new URLSearchParams({
+    count: String(count),
+    offset: String(offset),
+  });
+  if (control) query.set("control", control.toLowerCase());
   return normalizeRanking(
-    await readJson<RankResponse>(`${endpoint}?count=${count}&offset=${offset}`),
+    await readJson<RankResponse>(`${endpoint}?${query.toString()}`),
   );
 }

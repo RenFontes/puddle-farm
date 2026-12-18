@@ -1,5 +1,6 @@
 import { getMessages } from "../../lib/i18n";
 import { characterLabel } from "../../lib/ladder-characters";
+import type { RankingControl } from "../../lib/ranking-control";
 import { getCharacters } from "../../lib/server/characters";
 import type { Language } from "../../lib/site-preferences";
 import { CharacterForm } from "./CharacterForm";
@@ -8,14 +9,16 @@ import styles from "./ladder.module.css";
 export async function CharacterSelector({
   language,
   character = "",
+  control,
 }: {
   language: Language;
   character?: string;
+  control?: RankingControl | null;
 }) {
   const messages = getMessages(language).ladder;
   const characters = await getCharacters().catch(() => ({}));
   return (
-    <CharacterForm>
+    <CharacterForm control={control}>
       <div className={styles.filterRow}>
         <div className={styles.characterField}>
           <label htmlFor="ranking-character">{messages.character}</label>

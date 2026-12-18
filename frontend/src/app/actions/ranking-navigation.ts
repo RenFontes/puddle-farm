@@ -1,6 +1,10 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import {
+  parseRankingControl,
+  withRankingControl,
+} from "../../lib/ranking-control";
 import { getCharacters } from "../../lib/server/characters";
 
 export async function selectRankingCharacter(form: FormData): Promise<void> {
@@ -13,8 +17,15 @@ export async function selectRankingCharacter(form: FormData): Promise<void> {
       // Keep the global leaderboard available if the character menu cannot load.
     }
   }
+  const rawControl = form.get("control");
+  const control = parseRankingControl(
+    typeof rawControl === "string" ? rawControl : undefined,
+  );
   const path = valid
-    ? `/top/${encodeURIComponent(character as string)}`
+    ? withRankingControl(
+        `/top/${encodeURIComponent(character as string)}`,
+        control,
+      )
     : "/top_global";
   redirect(path);
 }

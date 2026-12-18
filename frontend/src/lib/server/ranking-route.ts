@@ -8,6 +8,10 @@ import {
   parsePagination,
   rankingPath,
 } from "../pagination";
+import {
+  parseRankingControl,
+  withRankingControl,
+} from "../ranking-control";
 
 export function resolveRankingRoute(
   base: string,
@@ -21,7 +25,13 @@ export function resolveRankingRoute(
   if (requestedPage !== undefined) {
     const offset = pageOffset(requestedPage, pagination.count);
     redirect(
-      rankingPath(base, { ...pagination, offset: offset ?? pagination.offset }),
+      withRankingControl(
+        rankingPath(base, {
+          ...pagination,
+          offset: offset ?? pagination.offset,
+        }),
+        parseRankingControl(searchParams.control),
+      ),
     );
   }
   return pagination;

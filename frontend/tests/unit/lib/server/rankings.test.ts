@@ -115,6 +115,27 @@ describe("getRanking", () => {
     });
   });
 
+  test("forwards the control filter to the character leaderboard endpoint", async () => {
+    const fetchSpy = jest
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        jest.fn().mockResolvedValue({
+          status: 200,
+          ok: true,
+          text: () => Promise.resolve(JSON.stringify({ ranks: [] })),
+        }),
+      );
+
+    await getRanking({ count: 50, offset: 100 }, "SO", "Nexus");
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /\/api\/top_char\/SO\?count=50&offset=100&control=nexus$/,
+      ),
+      expect.anything(),
+    );
+  });
+
   test("reports a non-ok response as an HTTP API error", async () => {
     jest.spyOn(globalThis, "fetch").mockImplementation(
       jest.fn().mockResolvedValue({

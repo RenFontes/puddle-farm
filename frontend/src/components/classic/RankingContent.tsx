@@ -2,11 +2,13 @@ import { Box, Typography } from "@mui/material";
 import { redirect } from "next/navigation";
 import { getClassicMessages } from "../../lib/i18n/classic";
 import type { Pagination } from "../../lib/pagination";
+import type { RankingControl } from "../../lib/ranking-control";
 import { computeShowNext } from "../../lib/rankings";
 import { ApiError } from "../../lib/server/api";
 import { getRanking } from "../../lib/server/rankings";
 import { getRequestPresentation } from "../../lib/server/site-preferences";
 import { ONE_DAY_MS } from "../../utils/time";
+import { ControlFilter } from "./ControlFilter";
 import { RankingPagination } from "./RankingPagination";
 import { RankingTable } from "./RankingTable";
 import { UpdateCountdown } from "./UpdateCountdown";
@@ -14,15 +16,17 @@ import { UpdateCountdown } from "./UpdateCountdown";
 export async function RankingContent({
   pagination,
   character,
+  control,
 }: {
   pagination: Pagination;
   character?: string;
+  control?: RankingControl | null;
 }) {
   const { language } = await getRequestPresentation();
   const messages = getClassicMessages(language);
   let result: Awaited<ReturnType<typeof getRanking>>;
   try {
-    result = await getRanking(pagination, character);
+    result = await getRanking(pagination, character, control);
   } catch (error) {
     // Unknown characters redirect to Legend.
     if (error instanceof ApiError && error.status === 404) redirect("/");
@@ -39,6 +43,7 @@ export async function RankingContent({
   const paginationProps = {
     base,
     pagination,
+    control,
     showNext: computeShowNext(result.ranks.length, pagination.count),
   };
   return (
@@ -54,6 +59,9 @@ export async function RankingContent({
           lastUpdateLabel={messages.ladder.lastUpdate}
           updating={messages.ladder.updating}
         />
+      )}
+      {character && (
+        <ControlFilter base={base} control={control} language={language} />
       )}
       <RankingPagination {...paginationProps} position="top" />
       <RankingTable ranks={result.ranks} />

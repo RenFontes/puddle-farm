@@ -21,9 +21,10 @@ beforeEach(() => {
     );
   jest.mocked(getCharacters).mockResolvedValue({ SO: "Sol", KY: "Ky" });
 });
-async function select(character: string) {
+async function select(character: string, control?: string) {
   const form = new FormData();
   form.set("character", character);
+  if (control !== undefined) form.set("control", control);
   return selectRankingCharacter(form);
 }
 it.each([false, true])(
@@ -52,4 +53,10 @@ it.each(["", "../admin", "__proto__", "unknown"])(
 it("keeps global navigation available when the character list fails", async () => {
   jest.mocked(getCharacters).mockRejectedValue(new Error("Unavailable"));
   await expect(select("SO")).rejects.toThrow("redirect:/top_global");
+});
+it("preserves a valid control filter and ignores invalid ones", async () => {
+  await expect(select("KY", "Nexus")).rejects.toThrow(
+    "redirect:/top/KY?control=nexus",
+  );
+  await expect(select("KY", "Unknown")).rejects.toThrow("redirect:/top/KY");
 });

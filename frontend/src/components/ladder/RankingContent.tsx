@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import type { StatsResponse } from "../../interfaces/API";
 import { getMessages } from "../../lib/i18n";
 import type { Pagination } from "../../lib/pagination";
+import type { RankingControl } from "../../lib/ranking-control";
 import { computeShowNext } from "../../lib/rankings";
 import { ApiError, readJson } from "../../lib/server/api";
 import { getRanking } from "../../lib/server/rankings";
@@ -9,6 +10,7 @@ import type { Language } from "../../lib/site-preferences";
 import { ONE_DAY_MS } from "../../utils/time";
 import { UpdateCountdown } from "../classic/UpdateCountdown";
 import { CharacterSelector } from "./CharacterSelector";
+import { ControlFilter } from "./ControlFilter";
 import styles from "./ladder.module.css";
 import { RankingHero } from "./RankingHero";
 import { LadderPagination } from "./RankingPagination";
@@ -19,11 +21,13 @@ export async function LadderRankingContent({
   character,
   name,
   language,
+  control,
 }: {
   pagination: Pagination;
   character?: string;
   name?: string;
   language: Language;
+  control?: RankingControl | null;
 }) {
   const messages = getMessages(language).ladder;
   const overview = character
@@ -31,7 +35,7 @@ export async function LadderRankingContent({
     : readJson<StatsResponse>("/stats").catch(() => null);
   let result: Awaited<ReturnType<typeof getRanking>> | null = null;
   try {
-    result = await getRanking(pagination, character);
+    result = await getRanking(pagination, character, control);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) redirect("/");
     console.error("Could not load the leaderboard:", error);
@@ -46,6 +50,7 @@ export async function LadderRankingContent({
     base,
     pagination,
     language,
+    control,
     showNext: result
       ? computeShowNext(result.ranks.length, pagination.count)
       : false,
@@ -74,7 +79,18 @@ export async function LadderRankingContent({
             )}
           </h2>
         </div>
-        <CharacterSelector language={language} character={character} />
+        <CharacterSelector
+          language={language}
+          character={character}
+          control={control}
+        />
+        {character && (
+          <ControlFilter
+            base={base}
+            control={control}
+            language={language}
+          />
+        )}
         {!result ? (
           <p className={styles.error} role="alert">
             {messages.error}

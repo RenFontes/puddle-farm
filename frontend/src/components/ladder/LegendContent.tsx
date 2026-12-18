@@ -4,6 +4,7 @@ import { filterLegend } from "../../lib/ladder-ranking";
 import type { PageSearchParams } from "../../lib/pagination";
 import { getLegendRanking } from "../../lib/server/rankings";
 import type { Language } from "../../lib/site-preferences";
+import { ONE_HOUR_MS } from "../../utils/time";
 import { AppLink as Link } from "../AppLink";
 import { UpdateCountdown } from "../classic/UpdateCountdown";
 import styles from "./ladder.module.css";
@@ -93,7 +94,7 @@ export async function LadderLegendContent({
         {result?.lastUpdateMs != null && (
           <div className={styles.note}>
             <UpdateCountdown
-              updateAt={result.lastUpdateMs + 3_600_000}
+              updateAt={result.lastUpdateMs + ONE_HOUR_MS}
               renderedAt={Date.now()}
               lastUpdateAt={result.lastUpdateMs}
               language={language}

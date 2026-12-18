@@ -7,7 +7,7 @@ import { computeShowNext } from "../../lib/rankings";
 import { ApiError } from "../../lib/server/api";
 import { getRanking } from "../../lib/server/rankings";
 import { getRequestPresentation } from "../../lib/server/site-preferences";
-import { ONE_DAY_MS } from "../../utils/time";
+import { ONE_HOUR_MS } from "../../utils/time";
 import { ControlFilter } from "./ControlFilter";
 import { RankingPagination } from "./RankingPagination";
 import { RankingTable } from "./RankingTable";
@@ -51,7 +51,7 @@ export async function RankingContent({
       {result.lastUpdateMs !== null && (
         <UpdateCountdown
           includeHours
-          updateAt={result.lastUpdateMs + ONE_DAY_MS}
+          updateAt={result.lastUpdateMs + ONE_HOUR_MS}
           renderedAt={Date.now()}
           lastUpdateAt={result.lastUpdateMs}
           language={language}

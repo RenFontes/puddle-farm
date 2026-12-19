@@ -500,6 +500,18 @@ pub async fn get_token(create_token: bool) -> Result<String, String> {
         );
     }
 
+    login_and_store_token(&mut token).await
+}
+
+pub async fn refresh_token() -> Result<String, String> {
+    // Refresh even when token.txt already holds a session. This is used by
+    // the scheduled token-renewal job so an expiring session is replaced
+    // before the GGST server starts rejecting requests.
+    let mut token = TOKEN.lock().await;
+    login_and_store_token(&mut token).await
+}
+
+async fn login_and_store_token(token: &mut Option<String>) -> Result<String, String> {
     warn!("Grabbing steam token");
     let (request_data, _steam_client) = requests::generate_login_request().await?;
     let request_data = encrypt_data(&request_data);

@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew GGST API token for Puddle Farm
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/puddle-farm-renew-token.sh
+TimeoutStartSec=180

@@ -918,6 +918,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let mut connection = state.db_pool.get().await?;
             hourly_players::backfill(&mut connection, days).await?;
         }
+        Some("refresh-token") => {
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .init();
+            let token = ggst_api::refresh_token()
+                .await
+                .map_err(std::io::Error::other)?;
+            println!("GGST API token refreshed ({} chars)", token.len());
+        }
         Some("recover-replays") => {
             let _guard = init_tracing("pull");
             let minutes = args

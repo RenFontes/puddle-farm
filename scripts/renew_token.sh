@@ -35,9 +35,13 @@ if [ ! -f "$PULLER_DIR/.env" ]; then
 fi
 
 started_steam=0
+puller_was_active=0
 cleanup() {
     if [ "$started_steam" -eq 1 ]; then
         systemctl stop steam-client >/dev/null 2>&1 || true
+    fi
+    if [ "$puller_was_active" -eq 1 ]; then
+        systemctl start puddle-farm-pull >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT
@@ -73,6 +77,12 @@ fi
 before_mtime=0
 if [ -f "$TOKEN_FILE" ]; then
     before_mtime=$(stat -c %Y "$TOKEN_FILE")
+fi
+
+if systemctl is-active --quiet puddle-farm-pull; then
+    puller_was_active=1
+    log "Stopping puller for token swap"
+    systemctl stop puddle-farm-pull
 fi
 
 log "Refreshing GGST API token"

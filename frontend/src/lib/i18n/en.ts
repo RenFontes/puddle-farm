@@ -38,9 +38,10 @@ export const en = {
     display: "Display Settings",
     themes: "Themes (Classic)",
     ladderTheme: "Themes (Ladder)",
-    ladderTheme_auto: "System",
-    ladderTheme_light: "Light",
-    ladderTheme_dark: "Dark",
+    "ladderTheme_gio-light": "Giovanna Light",
+    "ladderTheme_gio-dark": "Giovanna Dark",
+    "ladderTheme_dizzy-light": "Queen Dizzy Light",
+    "ladderTheme_dizzy-dark": "Queen Dizzy Dark",
     localTime: "Local Time",
     localTimeDescription:
       "Display timestamps in your local timezone instead of UTC",

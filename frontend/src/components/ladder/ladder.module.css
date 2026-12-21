@@ -148,8 +148,8 @@
   overflow: hidden;
   color: white;
   background:
-    radial-gradient(circle at 82% 50%, #e8282f8c, transparent 30%),
-    linear-gradient(120deg, #080808 0%, #151515 55%, #65171b 100%);
+    radial-gradient(circle at 82% 50%, var(--hero-glow), transparent 30%),
+    linear-gradient(120deg, var(--hero-start) 0%, var(--hero-mid) 55%, var(--hero-end) 100%);
 }
 .hero::before {
   content: "";
@@ -178,7 +178,7 @@
   top: -15%;
   width: 3%;
   height: 140%;
-  background: var(--cyan);
+  background: var(--slash-accent);
 }
 .heroInner {
   position: relative;
@@ -193,7 +193,7 @@
 }
 .eyebrow {
   margin: 0;
-  color: var(--red);
+  color: var(--hair);
   font-size: 0.8rem;
   font-weight: 900;
   letter-spacing: 4px;
@@ -260,7 +260,7 @@
 }
 .sectionHeading p {
   margin: 0;
-  color: var(--red-ink);
+  color: var(--hair-ink);
   font-size: 0.8rem;
   font-weight: 900;
   letter-spacing: 4px;

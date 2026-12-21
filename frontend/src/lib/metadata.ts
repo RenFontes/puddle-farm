@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 const game = "GGST";
 const gameName = "Guilty Gear Strive";
-const logoImage = "/logo192.png?v=komu-ranked";
+const logoImage = "/logo192.png?v=komu-ghost";
 const copy = {
   en: {
     rankings: "Rankings",

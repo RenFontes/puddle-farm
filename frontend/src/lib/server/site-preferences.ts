@@ -5,6 +5,7 @@ import { cache } from "react";
 import { getMessages } from "../i18n";
 import {
   activeDesign,
+  DEFAULT_LADDER_THEME,
   parseLadderTheme,
   readSitePreferences,
   resolveDesign,
@@ -23,7 +24,8 @@ export const getRequestPresentation = cache(async () => {
     preferredDesign: resolveDesign(preferences),
     design: activeDesign(preferences),
     ladderTheme:
-      parseLadderTheme(store.get(SITE_COOKIES.ladderTheme)?.value) ?? "auto",
+      parseLadderTheme(store.get(SITE_COOKIES.ladderTheme)?.value) ??
+      DEFAULT_LADDER_THEME,
     messages: getMessages(preferences.language),
   };
 });

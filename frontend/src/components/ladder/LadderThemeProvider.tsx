@@ -1,32 +1,58 @@
 "use client";
 
 import { createTheme, ThemeProvider } from "@mui/material/styles";
-import useMediaQuery from "@mui/material/useMediaQuery";
 import { createContext, type ReactNode, useContext } from "react";
 import type { LadderTheme } from "../../lib/site-preferences";
 
-const light = {
+const gioLight = {
   palette: {
-    primary: { main: "#c8151c" },
-    secondary: { main: "#111111" },
-    background: { default: "#f1f1ed", paper: "#ffffff" },
+    primary: { main: "#d85f6f" },
+    secondary: { main: "#1e8e5a" },
+    background: { default: "#f3f8f1", paper: "#ffffff" },
+    text: { primary: "#122018", secondary: "#5f7768" },
   },
 };
-const dark = {
+const gioDark = {
   palette: {
-    primary: { main: "#ff7b83" },
-    secondary: { main: "#25e7d4" },
-    background: { default: "#151419", paper: "#24232b" },
-    text: { primary: "#f5f2f5", secondary: "#b9b4c1" },
+    primary: { main: "#f08d9a" },
+    secondary: { main: "#5ce08f" },
+    background: { default: "#08120d", paper: "#10231a" },
+    text: { primary: "#f4f7f0", secondary: "#a7bfad" },
+  },
+};
+const dizzyLight = {
+  palette: {
+    primary: { main: "#2f6fc4" },
+    secondary: { main: "#1b9fb5" },
+    background: { default: "#f2f6fb", paper: "#ffffff" },
+    text: { primary: "#111b2e", secondary: "#5c6f88" },
+  },
+};
+const dizzyDark = {
+  palette: {
+    primary: { main: "#7bb6ff" },
+    secondary: { main: "#4fd6e8" },
+    background: { default: "#08111f", paper: "#0f1b2e" },
+    text: { primary: "#f1f6ff", secondary: "#a7b9d1" },
   },
 };
 
+const palettes: Record<LadderTheme, typeof gioLight | typeof gioDark> = {
+  "gio-light": gioLight,
+  "gio-dark": gioDark,
+  "dizzy-light": dizzyLight,
+  "dizzy-dark": dizzyDark,
+};
+
 function createLadderTheme(preference: LadderTheme) {
+  const isDark = preference.endsWith("-dark");
+  const isLight = !isDark;
+  const active = palettes[preference];
   return createTheme({
-    defaultColorScheme: preference === "dark" ? "dark" : "light",
+    defaultColorScheme: isDark ? "dark" : "light",
     colorSchemes: {
-      light: preference !== "dark" && light,
-      dark: preference !== "light" && dark,
+      light: isLight && active,
+      dark: isDark && active,
     },
     cssVariables: {
       rootSelector: `html[data-ladder-theme="${preference}"]`,
@@ -59,9 +85,10 @@ function createLadderTheme(preference: LadderTheme) {
 }
 
 const themes = {
-  auto: createLadderTheme("auto"),
-  light: createLadderTheme("light"),
-  dark: createLadderTheme("dark"),
+  "gio-light": createLadderTheme("gio-light"),
+  "gio-dark": createLadderTheme("gio-dark"),
+  "dizzy-light": createLadderTheme("dizzy-light"),
+  "dizzy-dark": createLadderTheme("dizzy-dark"),
 };
 const LadderThemeContext = createContext<LadderTheme | null>(null);
 
@@ -83,6 +110,5 @@ export function LadderThemeProvider({
 
 export function useDarkLadderTheme() {
   const preference = useContext(LadderThemeContext);
-  const systemDark = useMediaQuery("(prefers-color-scheme: dark)");
-  return preference === "dark" || (preference === "auto" && systemDark);
+  return preference?.endsWith("-dark") ?? false;
 }

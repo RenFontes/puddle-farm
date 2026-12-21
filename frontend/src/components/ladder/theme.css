@@ -1,32 +1,127 @@
-[data-site-design="ladder"][data-ladder-theme] {
-  color-scheme: light dark;
-  --paper: light-dark(#f1f1ed, #151419);
-  --surface: light-dark(#ffffff, #24232b);
-  --surface-muted: light-dark(#eeeeee, #302e37);
-  --ink: light-dark(#111111, #f5f2f5);
-  --muted: light-dark(#666660, #b9b4c1);
-  --line: light-dark(#bdbdb6, #4c4854);
-  --frame: light-dark(#111111, #625c6a);
-  --shadow: light-dark(#111111, #0a090c);
-  --solid: light-dark(#111111, #100f14);
-  --black: #080808;
-  --red: #e8282f;
-  --red-ink: light-dark(#c8151c, #ff7b83);
-  --red-fill: light-dark(#e8282f, #be2938);
-  --red-shadow: light-dark(var(--red), #7a4047);
-  --cyan: #25e7d4;
-  --cyan-shadow: light-dark(var(--cyan), #24595b);
-  --warning-surface: light-dark(#fff0d0, #3b2d21);
-  --warning-text: light-dark(#602900, #ffcf90);
-  --warning-line: light-dark(#ad5a00, #d8964a);
-  --ladder-rating-loss: light-dark(#d32f2f, #ff7b83);
-  --ladder-rating-gain: light-dark(#087f23, #72d78a);
-}
-
-[data-site-design="ladder"][data-ladder-theme="light"] {
+[data-site-design="ladder"][data-ladder-theme="gio-light"] {
   color-scheme: light;
+  --paper: #f3f8f1;
+  --surface: #ffffff;
+  --surface-muted: #e8f1e8;
+  --ink: #122018;
+  --muted: #5f7768;
+  --line: #b8cdbc;
+  --frame: #14261b;
+  --shadow: #0e1a13;
+  --solid: #14261b;
+  --black: #0b1710;
+  --red: #d85f6f;
+  --red-ink: #b34455;
+  --red-fill: #d85f6f;
+  --red-shadow: #d7a0a7;
+  --cyan: #1e8e5a;
+  --cyan-shadow: #e0c98e;
+  --hair: #d85f6f;
+  --hair-ink: #b34455;
+  --slash-accent: #1e8e5a;
+  --warning-surface: #fff0d0;
+  --warning-text: #602900;
+  --warning-line: #ad5a00;
+  --ladder-rating-loss: #c62828;
+  --ladder-rating-gain: #1e8e5a;
+  --hero-glow: #d85f6f73;
+  --hero-start: #08120d;
+  --hero-mid: #1c2420;
+  --hero-end: #4a2a32;
 }
 
-[data-site-design="ladder"][data-ladder-theme="dark"] {
+[data-site-design="ladder"][data-ladder-theme="gio-dark"] {
   color-scheme: dark;
+  --paper: #08120d;
+  --surface: #10231a;
+  --surface-muted: #183327;
+  --ink: #f4f7f0;
+  --muted: #a7bfad;
+  --line: #2b4a39;
+  --frame: #3a5f49;
+  --shadow: #030805;
+  --solid: #07100b;
+  --black: #050806;
+  --red: #f08d9a;
+  --red-ink: #f7a8b1;
+  --red-fill: #c95a6c;
+  --red-shadow: #7c3a4b;
+  --cyan: #5ce08f;
+  --cyan-shadow: #7a5e23;
+  --hair: #f08d9a;
+  --hair-ink: #f08d9a;
+  --slash-accent: #5ce08f;
+  --warning-surface: #392f1b;
+  --warning-text: #ffd98a;
+  --warning-line: #ad8a2e;
+  --ladder-rating-loss: #ff6b6b;
+  --ladder-rating-gain: #5ce08f;
+  --hero-glow: #f08d9a66;
+  --hero-start: #06100b;
+  --hero-mid: #161a16;
+  --hero-end: #4a2a32;
+}
+
+[data-site-design="ladder"][data-ladder-theme="dizzy-light"] {
+  color-scheme: light;
+  --paper: #f2f6fb;
+  --surface: #ffffff;
+  --surface-muted: #e3ecf7;
+  --ink: #111b2e;
+  --muted: #5c6f88;
+  --line: #b9c9dc;
+  --frame: #1b2a3d;
+  --shadow: #0d1622;
+  --solid: #162235;
+  --black: #0a111c;
+  --red: #2f6fc4;
+  --red-ink: #1e55a0;
+  --red-fill: #2f6fc4;
+  --red-shadow: #9eb9df;
+  --cyan: #1b9fb5;
+  --cyan-shadow: #b7dde5;
+  --hair: #d9a62e;
+  --hair-ink: #9a6b12;
+  --slash-accent: #19a6be;
+  --warning-surface: #fff0d0;
+  --warning-text: #602900;
+  --warning-line: #ad5a00;
+  --ladder-rating-loss: #c62828;
+  --ladder-rating-gain: #1f8e61;
+  --hero-glow: #2f6fc473;
+  --hero-start: #08121e;
+  --hero-mid: #122338;
+  --hero-end: #244f8f;
+}
+
+[data-site-design="ladder"][data-ladder-theme="dizzy-dark"] {
+  color-scheme: dark;
+  --paper: #08111f;
+  --surface: #0f1b2e;
+  --surface-muted: #172840;
+  --ink: #f1f6ff;
+  --muted: #a7b9d1;
+  --line: #2a3f5e;
+  --frame: #395573;
+  --shadow: #030711;
+  --solid: #06101c;
+  --black: #040a14;
+  --red: #7bb6ff;
+  --red-ink: #a7ccff;
+  --red-fill: #2e6fc4;
+  --red-shadow: #274e80;
+  --cyan: #4fd6e8;
+  --cyan-shadow: #286875;
+  --hair: #f1c75b;
+  --hair-ink: #f1c75b;
+  --slash-accent: #4fd6e8;
+  --warning-surface: #392f1b;
+  --warning-text: #ffd98a;
+  --warning-line: #ad8a2e;
+  --ladder-rating-loss: #ff7b83;
+  --ladder-rating-gain: #5ce08f;
+  --hero-glow: #4fd6e866;
+  --hero-start: #040b14;
+  --hero-mid: #0a1728;
+  --hero-end: #1c4178;
 }

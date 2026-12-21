@@ -6,8 +6,14 @@ export const SITE_COOKIES = {
 
 export type Language = "en" | "ko" | "ja";
 export type Design = "classic" | "ladder";
-export const LADDER_THEMES = ["auto", "light", "dark"] as const;
+export const LADDER_THEMES = [
+  "gio-light",
+  "gio-dark",
+  "dizzy-light",
+  "dizzy-dark",
+] as const;
 export type LadderTheme = (typeof LADDER_THEMES)[number];
+export const DEFAULT_LADDER_THEME: LadderTheme = "dizzy-dark";
 export type SitePreferences = {
   language: Language;
   designPreference: Design;

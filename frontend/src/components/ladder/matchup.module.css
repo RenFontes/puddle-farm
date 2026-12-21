@@ -32,7 +32,7 @@
   margin: 10px 0;
 }
 .export:hover {
-  background: #c8151c;
+  background: var(--red-ink);
 }
 .legend {
   display: flex;

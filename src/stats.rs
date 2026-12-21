@@ -570,21 +570,24 @@ struct ControlsData {
     mirror: MirrorMatchesData,
 }
 
-#[derive(QueryableByName)]
-#[diesel(check_for_backend(diesel::pg::Pg))]
-struct CharacterControlRecordRow {
-    #[diesel(sql_type = SmallInt)]
-    char_id: i16,
-    #[diesel(sql_type = SmallInt)]
-    control_type: i16,
-    #[diesel(sql_type = BigInt)]
-    games: i64,
-    #[diesel(sql_type = BigInt)]
-    wins: i64,
-}
+
 
 impl ControlsData {
     fn add_games(&mut self, row: ControlGames) {
+        let decided_games = row.wins_a + row.wins_b;
+        self.add_character_record(
+            row.char_a,
+            row.control_type_a,
+            row.wins_a,
+            decided_games,
+        );
+        self.add_character_record(
+            row.char_b,
+            row.control_type_b,
+            row.wins_b,
+            decided_games,
+        );
+
         let (classic_char, classic_wins, nexus_char, nexus_wins) =
             match (row.control_type_a, row.control_type_b) {
                 (CLASSIC_CONTROL, CLASSIC_CONTROL) => {
@@ -605,7 +608,6 @@ impl ControlsData {
             };
 
         self.classic_vs_nexus += row.games;
-        let decided_games = classic_wins + nexus_wins;
         self.overall.classic.add(classic_wins, decided_games);
         self.overall.nexus.add(nexus_wins, decided_games);
         if let Some(&(code, _)) = CHAR_NAMES.get(classic_char as usize) {
@@ -691,41 +693,6 @@ pub async fn get_controls(
         data.add_games(row);
     }
 
-    let character_rows = diesel::sql_query(
-        "
-        SELECT char_id, control_type,
-               SUM(games)::BIGINT AS games,
-               SUM(wins)::BIGINT AS wins
-        FROM (
-            SELECT char_a AS char_id, control_a AS control_type,
-                   COUNT(*) FILTER (WHERE winner IN (1, 2))::BIGINT AS games,
-                   COUNT(*) FILTER (WHERE winner = 1)::BIGINT AS wins
-            FROM games
-            WHERE timestamp >= (now() AT TIME ZONE 'UTC') - interval '30 days'
-              AND timestamp <= (now() AT TIME ZONE 'UTC')
-              AND control_a IN ($1, $2)
-            GROUP BY char_a, control_a
-            UNION ALL
-            SELECT char_b AS char_id, control_b AS control_type,
-                   COUNT(*) FILTER (WHERE winner IN (1, 2))::BIGINT AS games,
-                   COUNT(*) FILTER (WHERE winner = 2)::BIGINT AS wins
-            FROM games
-            WHERE timestamp >= (now() AT TIME ZONE 'UTC') - interval '30 days'
-              AND timestamp <= (now() AT TIME ZONE 'UTC')
-              AND control_b IN ($1, $2)
-            GROUP BY char_b, control_b
-        ) AS sides
-        GROUP BY char_id, control_type
-        ",
-    )
-    .bind::<SmallInt, _>(CLASSIC_CONTROL)
-    .bind::<SmallInt, _>(NEXUS_CONTROL)
-    .get_results::<CharacterControlRecordRow>(connection)
-    .await?;
-    for row in character_rows {
-        data.add_character_record(row.char_id, row.control_type, row.wins, row.games);
-    }
-
     Ok(ControlsSnapshot {
         timestamp: update_timestamp(),
         data,
@@ -792,6 +759,16 @@ mod tests {
         assert_eq!(data.by_character[nexus_code].classic.wins, 0);
         assert_eq!(data.by_character[nexus_code].nexus.wins, 3);
         assert_eq!(data.by_character[nexus_code].nexus.games, 7);
+        let classic_overall = &data.character_win_rates[classic_code];
+        assert_eq!(classic_overall.classic.wins, 7);
+        assert_eq!(classic_overall.classic.games, 12);
+        assert_eq!(classic_overall.nexus.wins, 1);
+        assert_eq!(classic_overall.nexus.games, 2);
+        let nexus_overall = &data.character_win_rates[nexus_code];
+        assert_eq!(nexus_overall.classic.wins, 2);
+        assert_eq!(nexus_overall.classic.games, 5);
+        assert_eq!(nexus_overall.nexus.wins, 4);
+        assert_eq!(nexus_overall.nexus.games, 9);
     }
 
     #[test]

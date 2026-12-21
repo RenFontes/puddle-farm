@@ -54,6 +54,11 @@ export async function LadderRankingContent({
     : character
       ? `${name ?? character} ${messages.characterRankings}`
       : messages.globalTitle;
+  const updateSchedule = aggregated
+    ? messages.aggregatedUpdateSchedule
+    : character
+      ? messages.characterUpdateSchedule
+      : messages.globalUpdateSchedule;
   const paginationProps = {
     base,
     pagination,
@@ -116,6 +121,7 @@ export async function LadderRankingContent({
                   label={messages.nextUpdate}
                   lastUpdateLabel={messages.lastUpdate}
                   updating={messages.updating}
+                  updatedEvery={updateSchedule}
                 />
               </div>
             )}

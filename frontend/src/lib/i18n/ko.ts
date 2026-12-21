@@ -139,6 +139,10 @@ export const ko = {
     nextUpdate: "다음 갱신까지:",
     lastUpdate: "마지막 갱신:",
     updating: "갱신 중...",
+    characterUpdateSchedule: "캐릭터 랭킹은 6시간마다 업데이트됩니다",
+    globalUpdateSchedule: "전체 랭킹은 6시간마다 업데이트됩니다",
+    aggregatedUpdateSchedule: "집계 랭킹은 6시간마다 업데이트됩니다",
+    legendUpdateSchedule: "레전드 랭킹은 1시간마다 업데이트됩니다",
   },
   player: {
     allCharacters: "전체",

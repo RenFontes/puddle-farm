@@ -43,6 +43,7 @@ export async function LegendContent() {
             label={messages.ladder.nextUpdate}
             lastUpdateLabel={messages.ladder.lastUpdate}
             updating={messages.ladder.updating}
+            updatedEvery={messages.ladder.legendUpdateSchedule}
           />
         )}
         {result && <RankingTable ranks={result.ranks} legend />}

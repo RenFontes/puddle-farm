@@ -52,6 +52,11 @@ export async function RankingContent({
     control,
     showNext: computeShowNext(result.ranks.length, pagination.count),
   };
+  const updateSchedule = aggregated
+    ? messages.ladder.aggregatedUpdateSchedule
+    : character
+      ? messages.ladder.characterUpdateSchedule
+      : messages.ladder.globalUpdateSchedule;
   return (
     <Box sx={{ m: { xs: 1, sm: character ? 4 : 3 } }}>
       {result.lastUpdateMs !== null && (
@@ -64,6 +69,7 @@ export async function RankingContent({
           label={messages.ladder.nextUpdate}
           lastUpdateLabel={messages.ladder.lastUpdate}
           updating={messages.ladder.updating}
+          updatedEvery={updateSchedule}
         />
       )}
       <ControlFilter base={base} control={control} language={language} />

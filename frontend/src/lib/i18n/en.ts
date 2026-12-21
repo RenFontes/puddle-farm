@@ -137,6 +137,10 @@ export const en = {
     nextUpdate: "Next update in:",
     lastUpdate: "Last update:",
     updating: "Updating...",
+    characterUpdateSchedule: "Character Rankings updated every 6 hours",
+    globalUpdateSchedule: "Global Rankings updated every 6 hours",
+    aggregatedUpdateSchedule: "Aggregated Rankings updated every 6 hours",
+    legendUpdateSchedule: "Legend Rankings updated every 1 hour",
   },
   player: {
     allCharacters: "All",

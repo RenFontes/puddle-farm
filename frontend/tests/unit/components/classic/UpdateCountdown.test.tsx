@@ -68,4 +68,20 @@ describe("UpdateCountdown", () => {
       new Date(now - 5 * 60_000).toISOString(),
     );
   });
+
+  test("shows the update frequency when provided", () => {
+    render(
+      <UpdateCountdown
+        updateAt={Date.now() + ONE_DAY_MS}
+        renderedAt={Date.now()}
+        lastUpdateAt={Date.now()}
+        language="en"
+        includeHours
+        updatedEvery="Legend Rankings updated every 1 hour"
+      />,
+    );
+    expect(
+      screen.getByText("Legend Rankings updated every 1 hour"),
+    ).toBeDefined();
+  });
 });

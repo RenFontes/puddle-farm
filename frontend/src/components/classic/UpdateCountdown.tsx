@@ -15,6 +15,7 @@ export function UpdateCountdown({
   label = "Next update in:",
   lastUpdateLabel = "Last update:",
   updating = "Updating...",
+  updatedEvery,
 }: {
   updateAt: number;
   renderedAt: number;
@@ -24,6 +25,7 @@ export function UpdateCountdown({
   label?: string;
   lastUpdateLabel?: string;
   updating?: string;
+  updatedEvery?: string;
 }) {
   const { secondsLeft: seconds } = useCountdown(updateAt, renderedAt);
   const initialSeconds = Math.floor((updateAt - renderedAt) / 1000);
@@ -59,6 +61,11 @@ export function UpdateCountdown({
       <Typography align="left" component="span">
         {seconds > 0 ? `${label} ${display}` : updating}
       </Typography>
+      {updatedEvery && (
+        <Typography align="left" component="span">
+          {updatedEvery}
+        </Typography>
+      )}
     </Box>
   );
 }

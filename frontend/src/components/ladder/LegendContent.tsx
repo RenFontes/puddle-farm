@@ -101,6 +101,7 @@ export async function LadderLegendContent({
               label={messages.nextUpdate}
               lastUpdateLabel={messages.lastUpdate}
               updating={messages.updating}
+              updatedEvery={messages.legendUpdateSchedule}
             />
           </div>
         )}

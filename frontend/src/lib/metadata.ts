@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 const game = "GGST";
 const gameName = "Guilty Gear Strive";
-const logoImage = "/logo192.png?v=64f8a1e";
+const logoImage = "/logo192.png?v=komu-ranked";
 const copy = {
   en: {
     rankings: "Rankings",
@@ -64,21 +64,23 @@ export function pageMetadata(input: Metadata, language = "en"): Metadata {
           : words.rankings;
   // Existing routes may still supply their previous branding suffix.
   const label = (rawTitle ?? words.rankings).replace(
-    /(?: \| | · )(?:Guilty Gear Strive|GGST|Puddle Farm).*$/,
+    /(?: \| | · )(?:Guilty Gear Strive|GGST|Komu Ranked).*$/,
     "",
   );
-  const title = `${label} · ${game} · Puddle Farm`;
+  const title = `${label} · ${game} · Komu Ranked`;
   const description = input.description ?? words.site;
   const images = input.openGraph?.images ?? [logoImage];
   return {
     ...input,
-    metadataBase: new URL(process.env.GGST_SITE_URL ?? "https://puddle.farm"),
+    metadataBase: new URL(
+      process.env.GGST_SITE_URL ?? "https://ranked.komu.blog",
+    ),
     title: { absolute: title },
     description,
     openGraph: {
       ...input.openGraph,
       type: "website",
-      siteName: "Puddle Farm",
+      siteName: "Komu Ranked",
       title,
       description,
       images,
@@ -134,7 +136,7 @@ export function playerMetadata(player: PlayerMetadata): Metadata {
     .filter((value) => typeof value === "string" && value.length)
     .join(" · ");
   // Player names are user data: do not run the branding-suffix normalizer over them.
-  const title = `${parts.join(" · ")} · ${game} · Puddle Farm`;
+  const title = `${parts.join(" · ")} · ${game} · Komu Ranked`;
   const images = [
     {
       url: player.image ?? logoImage,
@@ -142,13 +144,15 @@ export function playerMetadata(player: PlayerMetadata): Metadata {
     },
   ];
   return {
-    metadataBase: new URL(process.env.GGST_SITE_URL ?? "https://puddle.farm"),
+    metadataBase: new URL(
+      process.env.GGST_SITE_URL ?? "https://ranked.komu.blog",
+    ),
     title: { absolute: title },
     description,
     ...(player.url ? { alternates: { canonical: player.url } } : {}),
     openGraph: {
       type: "website",
-      siteName: "Puddle Farm",
+      siteName: "Komu Ranked",
       title,
       description,
       url: player.url,

@@ -20,8 +20,8 @@ export const en = {
     noScriptNavigation: "Navigation without JavaScript",
     ingestionError: "Could not check whether matches are updating.",
     games: "Games",
-    discord: "Join the Puddle Farm Discord",
-    patreon: "Support Puddle Farm on Patreon",
+    discord: "Join the Komu Ranked Discord",
+    patreon: "Support Komu Ranked on Patreon",
   },
   settings: {
     title: "Settings",
@@ -51,8 +51,8 @@ export const en = {
   },
   footer: {
     contribute:
-      "Puddle Farm is an open source project. Feel free to contribute!",
-    github: "Puddle Farm on GitHub",
+      "Komu Ranked is an open source project. Feel free to contribute!",
+    github: "Komu Ranked on GitHub",
     terms: "Terms & Privacy",
     disclaimer:
       "This site is not endorsed by or affiliated with Arc System Works.",
@@ -384,15 +384,19 @@ export const en = {
   about: {
     title: "About",
     description:
-      "How Puddle Farm tracks Guilty Gear Strive ratings and matches.",
+      "How Komu Ranked tracks Guilty Gear Strive ratings and matches.",
     heading: "ABOUT",
     accent: "THIS SITE",
     section: "03 / ABOUT",
     what: "What is this?",
     whatText:
-      "Puddle Farm collects replay data for Guilty Gear Strive and provides statistics and rankings using the game’s official rating system.",
+      "Komu Ranked collects replay data for Guilty Gear Strive and provides statistics and rankings using the game’s official rating system.",
     disclaimer:
       "This site is not affiliated with Arc System Works or any other company.",
+    fork: "Customized fork",
+    forkText:
+      "Komu Ranked is a customized fork of Puddle Farm. Thank you to the Puddle Farm team and contributors for the original project.",
+    forkLink: "Puddle Farm on GitHub",
     rating: "What rating system is used?",
     ratingText:
       "This site uses the official rating system provided by Guilty Gear Strive.",
@@ -402,7 +406,7 @@ export const en = {
     syncLimit: "Rating sync is limited to once per minute.",
     contact: "Suggestions or questions?",
     contactText:
-      "Join the Puddle Farm Discord to share feedback or ask a question.",
+      "Join the Komu Ranked Discord to share feedback or ask a question.",
     credits: "Credits",
     ladderDesign: "Original Ladder design",
     frontendContributions: "Frontend UI contributions",
@@ -425,7 +429,7 @@ export const en = {
   },
   terms: {
     title: "Terms & Privacy",
-    description: "Puddle Farm terms and privacy policy.",
+    description: "Komu Ranked terms and privacy policy.",
     heading: "TERMS",
     accent: "PRIVACY",
   },
@@ -435,7 +439,7 @@ export const en = {
     home: "Return to rankings",
   },
   metadata: {
-    title: "Legend Leaderboard | Guilty Gear Strive | Puddle Farm",
+    title: "Legend Leaderboard | Guilty Gear Strive | Komu Ranked",
     description:
       "Current Guilty Gear Strive Legend rankings, player ratings, and match history.",
   },

@@ -52,7 +52,7 @@ export async function LadderLayout({
       </a>
       <header className={styles.topbar}>
         <Link className={styles.brand} href="/">
-          PUDDLE <span>FARM</span>
+          KOMU <span>RANKED</span>
         </Link>
         <div className={styles.topbarInner}>
           <nav className={styles.games} aria-label={messages.common.games}>
@@ -119,7 +119,7 @@ export async function LadderLayout({
       </main>
       <footer className={styles.footer}>
         <Link className={styles.footerBrand} href="/">
-          PUDDLE <span>FARM</span>
+          KOMU <span>RANKED</span>
         </Link>
         <p>{messages.footer.contribute}</p>
         <div className={styles.footerLinks}>

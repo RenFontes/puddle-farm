@@ -50,17 +50,27 @@ export function LadderAboutContent({
             <strong>{messages.syncLimit}</strong>
           </dd>
         </div>
+        <div>
+          <dt>{messages.fork}</dt>
+          <dd>
+            <p>{messages.forkText}</p>
+            <a
+              href="https://github.com/nemasu/puddle-farm"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {messages.forkLink} ↗
+            </a>
+          </dd>
+        </div>
       </dl>
-      <section className={styles.supporters} aria-labelledby="supporters-title">
-        <h2 id="supporters-title">{messages.supporters}</h2>
-        <p>{messages.thanks}</p>
-        {supporters === null ? (
-          <p className={shared.error} role="alert">
-            {messages.supporterError}
-          </p>
-        ) : !supporters.length ? (
-          <p className={shared.note}>{messages.supporterEmpty}</p>
-        ) : (
+      {supporters && supporters.length > 0 && (
+        <section
+          className={styles.supporters}
+          aria-labelledby="supporters-title"
+        >
+          <h2 id="supporters-title">{messages.supporters}</h2>
+          <p>{messages.thanks}</p>
           <ul>
             {supporters.map((supporter) => (
               <li key={supporter.id}>
@@ -79,8 +89,8 @@ export function LadderAboutContent({
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
       <section className={styles.supporters} aria-labelledby="credits-title">
         <h2 id="credits-title">{messages.credits}</h2>
         <Credits language={language} />

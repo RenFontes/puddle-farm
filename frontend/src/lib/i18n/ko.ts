@@ -22,8 +22,8 @@ export const ko = {
     noScriptNavigation: "자바스크립트 없이 탐색",
     ingestionError: "대전 기록이 갱신되고 있는지 확인할 수 없습니다.",
     games: "게임",
-    discord: "Puddle Farm 디스코드 참여",
-    patreon: "Patreon에서 Puddle Farm 후원",
+    discord: "Komu Ranked 디스코드 참여",
+    patreon: "Patreon에서 Komu Ranked 후원",
   },
   settings: {
     title: "설정",
@@ -52,8 +52,8 @@ export const ko = {
   },
   footer: {
     contribute:
-      "Puddle Farm은 오픈 소스 프로젝트입니다. 자유롭게 기여해 주세요!",
-    github: "GitHub에서 Puddle Farm 보기",
+      "Komu Ranked은 오픈 소스 프로젝트입니다. 자유롭게 기여해 주세요!",
+    github: "GitHub에서 Komu Ranked 보기",
     terms: "이용약관 및 개인정보 처리방침",
     disclaimer:
       "이 사이트는 아크시스템웍스의 공식 사이트가 아니며, 제휴 관계가 없습니다.",
@@ -385,15 +385,19 @@ export const ko = {
   about: {
     title: "소개",
     description:
-      "Puddle Farm의 길티기어 스트라이브 레이팅 및 경기 기록 수집 방식입니다.",
+      "Komu Ranked의 길티기어 스트라이브 레이팅 및 경기 기록 수집 방식입니다.",
     heading: "ABOUT",
     accent: "THIS SITE",
     section: "03 / ABOUT",
     what: "어떤 사이트인가요?",
     whatText:
-      "Puddle Farm은 길티기어 스트라이브의 리플레이 데이터를 수집하고 게임의 공식 레이팅을 사용해 통계와 랭킹을 제공합니다.",
+      "Komu Ranked은 길티기어 스트라이브의 리플레이 데이터를 수집하고 게임의 공식 레이팅을 사용해 통계와 랭킹을 제공합니다.",
     disclaimer:
       "이 사이트는 아크시스템웍스 및 다른 회사와 제휴 관계가 없습니다.",
+    fork: "커스터마이즈된 포크",
+    forkText:
+      "Komu Ranked는 Puddle Farm을 커스터마이즈한 포크입니다. 원본 프로젝트를 만들어 주신 Puddle Farm 팀과 기여자분들께 감사드립니다.",
+    forkLink: "GitHub에서 Puddle Farm 보기",
     rating: "어떤 레이팅 시스템을 사용하나요?",
     ratingText:
       "길티기어 스트라이브에서 제공하는 공식 레이팅 시스템을 사용합니다.",
@@ -402,7 +406,7 @@ export const ko = {
       "레이팅 동기화는 게임에서 현재 레이팅을 가져옵니다. 플레이어 페이지의 레이팅 옆에 있는 새로고침 아이콘(🔄)을 눌러 주세요. 플레이를 마친 후 사용하면 최신 레이팅을 반영할 수 있습니다.",
     syncLimit: "레이팅 동기화는 1분에 한 번만 사용할 수 있습니다.",
     contact: "제안이나 질문이 있나요?",
-    contactText: "Puddle Farm 디스코드에서 의견을 나누거나 질문해 주세요.",
+    contactText: "Komu Ranked 디스코드에서 의견을 나누거나 질문해 주세요.",
     credits: "크레딧",
     ladderDesign: "Ladder 원본 디자인",
     frontendContributions: "프런트엔드 UI 기여",
@@ -426,7 +430,7 @@ export const ko = {
   },
   terms: {
     title: "이용약관 및 개인정보 처리방침",
-    description: "Puddle Farm의 이용약관 및 개인정보 처리방침입니다.",
+    description: "Komu Ranked의 이용약관 및 개인정보 처리방침입니다.",
     heading: "TERMS",
     accent: "PRIVACY",
   },
@@ -436,7 +440,7 @@ export const ko = {
     home: "랭킹으로 돌아가기",
   },
   metadata: {
-    title: "레전드 랭킹 | 길티기어 스트라이브 | Puddle Farm",
+    title: "레전드 랭킹 | 길티기어 스트라이브 | Komu Ranked",
     description:
       "길티기어 스트라이브의 최신 레전드 랭킹, 플레이어 레이팅 및 대전 기록입니다.",
   },

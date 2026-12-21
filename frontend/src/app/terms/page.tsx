@@ -7,7 +7,7 @@ import { localizedMetadata } from "../../lib/server-metadata";
 export async function generateMetadata(): Promise<Metadata> {
   const { messages } = await getRequestPresentation();
   return localizedMetadata({
-    title: `${messages.terms.title} | Puddle Farm`,
+    title: `${messages.terms.title} | Komu Ranked`,
     description: messages.terms.description,
   });
 }
@@ -39,7 +39,7 @@ export default async function TermsPage() {
             Terms of Service
           </Typography>
           <Typography variant="body1">
-            By using Puddle Farm, you agree to these terms. The service is
+            By using Komu Ranked, you agree to these terms. The service is
             provided "as is" without any guarantees. We reserve the right to
             modify or terminate the service at any time.
           </Typography>

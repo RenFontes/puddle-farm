@@ -17,7 +17,7 @@ import { saveLadderTheme } from "../actions/site-preferences";
 export async function generateMetadata(): Promise<Metadata> {
   const { messages } = await getRequestPresentation();
   return await localizedMetadata({
-    title: `${messages.settings.title} | Puddle Farm`,
+    title: `${messages.settings.title} | Komu Ranked`,
     description: messages.settings.description,
   });
 }

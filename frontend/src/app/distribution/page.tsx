@@ -22,7 +22,7 @@ import { localizedMetadata } from "../../lib/server-metadata";
 import { Utils } from "../../utils/Utils";
 
 const classicMetadata: Metadata = {
-  title: "Rating Distribution | Guilty Gear Strive | Puddle Farm",
+  title: "Rating Distribution | Guilty Gear Strive | Komu Ranked",
   description: "Guilty Gear Strive player rating and rank distribution.",
 };
 
@@ -30,7 +30,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const presentation = await getRequestPresentation();
   return await localizedMetadata(
     getPageCopy<Metadata>(presentation, classicMetadata, (messages) => ({
-      title: `${messages.distribution.title} | Puddle Farm`,
+      title: `${messages.distribution.title} | Komu Ranked`,
       description: messages.distribution.description,
     })),
   );

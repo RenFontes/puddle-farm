@@ -32,12 +32,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     getPageCopy<Metadata>(
       presentation,
       {
-        title: `${name} Leaderboard | Guilty Gear Strive | Puddle Farm`,
+        title: `${name} Leaderboard | Guilty Gear Strive | Komu Ranked`,
         description:
           "Guilty Gear Strive character leaderboards and top player ratings.",
       },
       (messages) => ({
-        title: `${characterLabel(character, name, presentation.language)} ${messages.ladder.characterRankings} | Puddle Farm`,
+        title: `${characterLabel(character, name, presentation.language)} ${messages.ladder.characterRankings} | Komu Ranked`,
         description: messages.ladder.characterDescription,
       }),
     ),

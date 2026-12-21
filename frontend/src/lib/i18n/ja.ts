@@ -20,8 +20,8 @@ export const ja: Messages = {
     menu: "メニュー",
     warning: "注意",
     games: "試合",
-    discord: "Puddle FarmのDiscordに参加",
-    patreon: "PatreonでPuddle Farmを支援",
+    discord: "Komu RankedのDiscordに参加",
+    patreon: "PatreonでKomu Rankedを支援",
     noScriptNavigation: "JavaScriptなしのナビゲーション",
     ingestionError: "試合データの更新状況を確認できませんでした。",
   },
@@ -52,8 +52,8 @@ export const ja: Messages = {
   },
   footer: {
     contribute:
-      "Puddle Farmはオープンソースのプロジェクトです。開発への参加を歓迎します！",
-    github: "GitHubでPuddle Farmを見る",
+      "Komu Rankedはオープンソースのプロジェクトです。開発への参加を歓迎します！",
+    github: "GitHubでKomu Rankedを見る",
     terms: "利用規約・プライバシー",
     disclaimer:
       "このサイトはアークシステムワークスの公式サイトではなく、提携関係もありません。",
@@ -389,12 +389,16 @@ export const ja: Messages = {
   about: {
     title: "このサイトについて",
     description:
-      "Puddle Farmによるギルティギア ストライヴのレーティングと対戦履歴の記録について説明します。",
+      "Komu Rankedによるギルティギア ストライヴのレーティングと対戦履歴の記録について説明します。",
     what: "どのようなサイトですか？",
     whatText:
-      "Puddle Farmはギルティギア ストライヴのリプレイデータを収集し、ゲームの公式レーティングを使用して統計とランキングを提供します。",
+      "Komu Rankedはギルティギア ストライヴのリプレイデータを収集し、ゲームの公式レーティングを使用して統計とランキングを提供します。",
     disclaimer:
       "このサイトはアークシステムワークスおよびその他の企業と提携していません。",
+    fork: "カスタマイズ版フォーク",
+    forkText:
+      "Komu RankedはPuddle Farmのカスタマイズされたフォークです。オリジナルプロジェクトを作成したPuddle Farmチームとコントリビューターの皆さまに感謝します。",
+    forkLink: "GitHubでPuddle Farmを見る",
     rating: "どのレーティングを使用していますか？",
     ratingText:
       "ギルティギア ストライヴが提供する公式レーティングを使用しています。",
@@ -403,7 +407,7 @@ export const ja: Messages = {
       "ゲームから現在のレーティングを取得します。プレイヤーページのレーティング横にある更新アイコン（🔄）を押してください。プレイ終了後に使用すると最新のレーティングを反映できます。",
     syncLimit: "レーティング同期は1分に1回まで利用できます。",
     contact: "提案や質問はありますか？",
-    contactText: "Puddle FarmのDiscordでご意見やご質問をお寄せください。",
+    contactText: "Komu RankedのDiscordでご意見やご質問をお寄せください。",
     credits: "クレジット",
     ladderDesign: "Ladderのオリジナルデザイン",
     frontendContributions: "フロントエンドUIへの貢献",
@@ -430,7 +434,7 @@ export const ja: Messages = {
   },
   terms: {
     title: "利用規約・プライバシー",
-    description: "Puddle Farmの利用規約とプライバシーポリシーです。",
+    description: "Komu Rankedの利用規約とプライバシーポリシーです。",
     accent: "PRIVACY",
     heading: "TERMS",
   },
@@ -440,7 +444,7 @@ export const ja: Messages = {
     home: "ランキングに戻る",
   },
   metadata: {
-    title: "レジェンドランキング | Guilty Gear Strive | Puddle Farm",
+    title: "レジェンドランキング | Guilty Gear Strive | Komu Ranked",
     description:
       "ギルティギア ストライヴのレジェンドランキング、レーティング、対戦履歴を確認できます。",
   },

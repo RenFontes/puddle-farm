@@ -10,7 +10,7 @@ import { getRequestPresentation } from "../../../lib/server/site-preferences";
 import { localizedMetadata } from "../../../lib/server-metadata";
 
 const classicMetadata: Metadata = {
-  title: "Aggregated Leaderboard | Guilty Gear Strive | Puddle Farm",
+  title: "Aggregated Leaderboard | Guilty Gear Strive | Komu Ranked",
   description:
     "Guilty Gear Strive aggregated rankings across all character leaderboards.",
 };
@@ -19,7 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const presentation = await getRequestPresentation();
   const metadata = await localizedMetadata(
     getPageCopy<Metadata>(presentation, classicMetadata, (messages) => ({
-      title: `${messages.ladder.aggregatedTitle} | Puddle Farm`,
+      title: `${messages.ladder.aggregatedTitle} | Komu Ranked`,
       description: messages.ladder.aggregatedDescription,
     })),
   );

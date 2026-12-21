@@ -1,7 +1,6 @@
 import { Box, Link, Typography } from "@mui/material";
 import type { Metadata } from "next";
 import { Credits } from "../../components/Credits";
-import { LoadFailure } from "../../components/classic/LoadFailure";
 import { PlayerLink } from "../../components/classic/PlayerLink";
 import { LadderAboutContent } from "../../components/ladder/AboutContent";
 import { Tag } from "../../components/Tag";
@@ -12,14 +11,14 @@ import { getRequestPresentation } from "../../lib/server/site-preferences";
 import { localizedMetadata } from "../../lib/server-metadata";
 
 const classicMetadata: Metadata = {
-  title: "About | Guilty Gear Strive | Puddle Farm",
-  description: "How Puddle Farm tracks Guilty Gear Strive ratings and matches.",
+  title: "About | Guilty Gear Strive | Komu Ranked",
+  description: "How Komu Ranked tracks Guilty Gear Strive ratings and matches.",
 };
 export async function generateMetadata(): Promise<Metadata> {
   const presentation = await getRequestPresentation();
   return await localizedMetadata(
     getPageCopy<Metadata>(presentation, classicMetadata, (messages) => ({
-      title: `${messages.about.title} | Puddle Farm`,
+      title: `${messages.about.title} | Komu Ranked`,
       description: messages.about.description,
     })),
   );
@@ -107,17 +106,30 @@ export default async function AboutPage() {
       </Box>
       <Box sx={{ mb: 4 }}>
         <Typography variant="h5" sx={{ fontWeight: "bold", marginBottom: 1 }}>
-          {japanese ? messages.supporters : "Supporters 💜"}
+          {japanese ? messages.fork : "Customized fork"}
         </Typography>
-        <Typography variant="body1" sx={{ marginBottom: 1 }}>
-          {japanese
-            ? messages.thanks
-            : "Big thank you to the Patreon subscribers for supporting the website"}
+        <Typography variant="body1">
+          {messages.forkText}{" "}
+          <Link
+            href="https://github.com/nemasu/puddle-farm"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {messages.forkLink}
+          </Link>
         </Typography>
-        <Typography variant="body1" component="div">
-          {supporters === null ? (
-            <LoadFailure subject="supporters" />
-          ) : (
+      </Box>
+      {supporters && supporters.length > 0 && (
+        <Box sx={{ mb: 4 }}>
+          <Typography variant="h5" sx={{ fontWeight: "bold", marginBottom: 1 }}>
+            {japanese ? messages.supporters : "Supporters 💜"}
+          </Typography>
+          <Typography variant="body1" sx={{ marginBottom: 1 }}>
+            {japanese
+              ? messages.thanks
+              : "Big thank you to the Patreon subscribers for supporting the website"}
+          </Typography>
+          <Typography variant="body1" component="div">
             <ul>
               {supporters.map((supporter) => (
                 <li key={supporter.id}>
@@ -136,9 +148,9 @@ export default async function AboutPage() {
                 </li>
               ))}
             </ul>
-          )}
-        </Typography>
-      </Box>
+          </Typography>
+        </Box>
+      )}
       <Box sx={{ mb: 4 }} component="section" aria-labelledby="credits-title">
         <Typography
           id="credits-title"

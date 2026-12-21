@@ -1,4 +1,4 @@
-﻿use std::collections::HashMap;
+﻿use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -511,10 +511,198 @@ pub async fn get_distribution(
     })
 }
 
+const CLASSIC_CONTROL: i16 = 0;
+const NEXUS_CONTROL: i16 = 1;
+
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct ControlGames {
+    #[diesel(sql_type = SmallInt)]
+    control_type_a: i16,
+    #[diesel(sql_type = SmallInt)]
+    control_type_b: i16,
+    #[diesel(sql_type = SmallInt)]
+    char_a: i16,
+    #[diesel(sql_type = SmallInt)]
+    char_b: i16,
+    #[diesel(sql_type = BigInt)]
+    games: i64,
+    #[diesel(sql_type = BigInt)]
+    wins_a: i64,
+    #[diesel(sql_type = BigInt)]
+    wins_b: i64,
+}
+
+#[derive(Default, Serialize)]
+struct ControlRecord {
+    wins: i64,
+    games: i64,
+}
+
+impl ControlRecord {
+    fn add(&mut self, wins: i64, games: i64) {
+        self.wins += wins;
+        self.games += games;
+    }
+}
+
+#[derive(Default, Serialize)]
+struct ControlRecords {
+    classic: ControlRecord,
+    nexus: ControlRecord,
+}
+
+#[derive(Default, Serialize)]
+struct ControlsData {
+    classic_vs_classic: i64,
+    classic_vs_nexus: i64,
+    nexus_vs_nexus: i64,
+    overall: ControlRecords,
+    by_character: BTreeMap<String, ControlRecords>,
+}
+
+impl ControlsData {
+    fn add_games(&mut self, row: ControlGames) {
+        let (classic_char, classic_wins, nexus_char, nexus_wins) =
+            match (row.control_type_a, row.control_type_b) {
+                (CLASSIC_CONTROL, CLASSIC_CONTROL) => {
+                    self.classic_vs_classic += row.games;
+                    return;
+                }
+                (NEXUS_CONTROL, NEXUS_CONTROL) => {
+                    self.nexus_vs_nexus += row.games;
+                    return;
+                }
+                (CLASSIC_CONTROL, NEXUS_CONTROL) => {
+                    (row.char_a, row.wins_a, row.char_b, row.wins_b)
+                }
+                (NEXUS_CONTROL, CLASSIC_CONTROL) => {
+                    (row.char_b, row.wins_b, row.char_a, row.wins_a)
+                }
+                _ => return,
+            };
+
+        self.classic_vs_nexus += row.games;
+        let decided_games = classic_wins + nexus_wins;
+        self.overall.classic.add(classic_wins, decided_games);
+        self.overall.nexus.add(nexus_wins, decided_games);
+        if let Some(&(code, _)) = CHAR_NAMES.get(classic_char as usize) {
+            self.by_character
+                .entry(code.to_owned())
+                .or_default()
+                .classic
+                .add(classic_wins, decided_games);
+        }
+        if let Some(&(code, _)) = CHAR_NAMES.get(nexus_char as usize) {
+            self.by_character
+                .entry(code.to_owned())
+                .or_default()
+                .nexus
+                .add(nexus_wins, decided_games);
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ControlsSnapshot {
+    timestamp: String,
+    data: ControlsData,
+}
+
+pub async fn get_controls(
+    connection: &mut AsyncPgConnection,
+) -> Result<ControlsSnapshot, diesel::result::Error> {
+    let rows = diesel::sql_query(
+        "
+        SELECT control_a AS control_type_a, control_b AS control_type_b,
+               char_a, char_b,
+               COUNT(*)::BIGINT AS games,
+               COUNT(*) FILTER (WHERE winner = 1)::BIGINT AS wins_a,
+               COUNT(*) FILTER (WHERE winner = 2)::BIGINT AS wins_b
+        FROM games
+        WHERE timestamp >= (now() AT TIME ZONE 'UTC') - interval '30 days'
+          AND timestamp <= (now() AT TIME ZONE 'UTC')
+          AND control_a IN ($1, $2)
+          AND control_b IN ($1, $2)
+        GROUP BY control_a, control_b, char_a, char_b
+        ",
+    )
+    .bind::<SmallInt, _>(CLASSIC_CONTROL)
+    .bind::<SmallInt, _>(NEXUS_CONTROL)
+    .get_results::<ControlGames>(connection)
+    .await?;
+
+    let mut data = ControlsData::default();
+    for row in rows {
+        data.add_games(row);
+    }
+    Ok(ControlsSnapshot {
+        timestamp: update_timestamp(),
+        data,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::build_matchup_chars;
+    use super::{build_matchup_chars, ControlGames, ControlsData};
     use std::collections::HashMap;
+
+    #[test]
+    fn control_stats_count_matchup_types_and_decided_wins() {
+        let mut data = ControlsData::default();
+        data.add_games(ControlGames {
+            control_type_a: super::CLASSIC_CONTROL,
+            control_type_b: super::CLASSIC_CONTROL,
+            char_a: 0,
+            char_b: 1,
+            games: 5,
+            wins_a: 3,
+            wins_b: 2,
+        });
+        data.add_games(ControlGames {
+            control_type_a: super::NEXUS_CONTROL,
+            control_type_b: super::NEXUS_CONTROL,
+            char_a: 0,
+            char_b: 1,
+            games: 2,
+            wins_a: 1,
+            wins_b: 1,
+        });
+        data.add_games(ControlGames {
+            control_type_a: super::CLASSIC_CONTROL,
+            control_type_b: super::NEXUS_CONTROL,
+            char_a: 0,
+            char_b: 1,
+            games: 4,
+            wins_a: 3,
+            wins_b: 1,
+        });
+        data.add_games(ControlGames {
+            control_type_a: super::NEXUS_CONTROL,
+            control_type_b: super::CLASSIC_CONTROL,
+            char_a: 1,
+            char_b: 0,
+            games: 3,
+            wins_a: 2,
+            wins_b: 1,
+        });
+
+        assert_eq!(data.classic_vs_classic, 5);
+        assert_eq!(data.nexus_vs_nexus, 2);
+        assert_eq!(data.classic_vs_nexus, 7);
+        assert_eq!(data.overall.classic.wins, 4);
+        assert_eq!(data.overall.classic.games, 7);
+        assert_eq!(data.overall.nexus.wins, 3);
+        assert_eq!(data.overall.nexus.games, 7);
+        let classic_code = crate::CHAR_NAMES[0].0;
+        let nexus_code = crate::CHAR_NAMES[1].0;
+        assert_eq!(data.by_character[classic_code].classic.wins, 4);
+        assert_eq!(data.by_character[classic_code].classic.games, 7);
+        assert_eq!(data.by_character[classic_code].nexus.wins, 0);
+        assert_eq!(data.by_character[nexus_code].classic.wins, 0);
+        assert_eq!(data.by_character[nexus_code].nexus.wins, 3);
+        assert_eq!(data.by_character[nexus_code].nexus.games, 7);
+    }
 
     #[test]
     fn matchup_matrix_fills_unobserved_pairs_with_zero_counts() {

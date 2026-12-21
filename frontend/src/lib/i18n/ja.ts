@@ -5,9 +5,6 @@ export const ja: Messages = {
     legend: "レジェンド",
     top: "総合ランキング",
     characters: "キャラクター",
-    popularity: "使用率",
-    matchup: "対戦相性",
-    distribution: "分布",
     about: "このサイトについて",
     settings: "設定",
     stats: "統計",
@@ -108,7 +105,6 @@ export const ja: Messages = {
     filterNexus: "ネクサスタイプのみ表示",
     clearControlFilter: "すべての操作タイプを表示",
     rankings: "ランキング",
-    characterStats: "キャラクター統計",
     activity: "アクティビティ",
     legendEntries: "レジェンドの人数",
     charactersRepresented: "使用キャラクター数",
@@ -293,6 +289,22 @@ export const ja: Messages = {
     distribution: "レーティング分布",
     accent: "STATISTICS",
     heading: "RANKED",
+    controls: "操作タイプ",
+  },
+  controls: {
+    title: "操作タイプ",
+    description: "Guilty Gear Striveの操作タイプ別の試合数と勝率。",
+    games: "過去30日間の試合数",
+    winRates: "Classic対Nexusの勝率",
+    winRateNote:
+      "両プレイヤーの操作タイプが異なり、勝敗が決まった試合を集計しています。",
+    character: "キャラクター",
+    overall: "全体",
+    empty: "過去30日間に操作タイプが記録された試合はありません。",
+    emptyWinRates:
+      "過去30日間に勝敗が決まったClassic対Nexusの試合はありません。",
+    error:
+      "操作タイプの統計を読み込めませんでした。しばらくしてからお試しください。",
   },
   popularity: {
     details: "詳細統計",

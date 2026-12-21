@@ -198,6 +198,27 @@ export interface DistributionResponse {
   data: DistributionEntry;
 }
 
+export interface ControlRecord {
+  wins: number;
+  games: number;
+}
+
+export interface ControlRecords {
+  classic: ControlRecord;
+  nexus: ControlRecord;
+}
+
+export interface ControlsResponse {
+  timestamp: string;
+  data: {
+    classic_vs_classic: number;
+    classic_vs_nexus: number;
+    nexus_vs_nexus: number;
+    overall: ControlRecords;
+    by_character: Record<string, ControlRecords>;
+  };
+}
+
 export interface RatingCalculationResponse {
   rating_a_new: number;
   drift_a_new: number;

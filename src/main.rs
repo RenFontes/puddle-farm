@@ -703,6 +703,18 @@ async fn distribution(
     }))
 }
 
+async fn controls(
+    State(pools): State<AppState>,
+) -> Result<Json<crate::stats::ControlsSnapshot>, (StatusCode, String)> {
+    let mut db = pools.db_pool.get().await.map_err(|error| {
+        (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+    })?;
+    let data = crate::stats::get_controls(&mut db)
+        .await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    Ok(Json(data))
+}
+
 const REPLAY_PULL_HEALTH_TIMEOUT_SECONDS: i64 = 5 * 60;
 const INGESTION_UNHEALTHY_MESSAGE: &str = "No new matches. Maintenance?";
 
@@ -1114,6 +1126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 )
                 .route("/api/supporters", get(supporters))
                 .route("/api/distribution", get(distribution))
+                .route("/api/controls", get(controls))
                 .route("/api/ingestion/health", get(ingestion_health))
                 .merge(handlers::profile::router())
                 .with_state(state);

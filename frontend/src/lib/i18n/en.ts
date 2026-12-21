@@ -3,9 +3,6 @@ export const en = {
     legend: "Legend",
     top: "Top",
     characters: "Characters",
-    popularity: "Popularity",
-    matchup: "Matchup",
-    distribution: "Distribution",
     about: "About",
     settings: "Settings",
     stats: "Stats",
@@ -113,7 +110,6 @@ export const en = {
     filterNexus: "Show Nexus controls only",
     clearControlFilter: "Show all control types",
     rankings: "Rankings",
-    characterStats: "Character stats",
     activity: "Activity",
     legendEntries: "Legend entries",
     charactersRepresented: "Characters represented",
@@ -287,6 +283,22 @@ export const en = {
     popularity: "Character popularity",
     matchup: "Character matchups",
     distribution: "Rating distribution",
+    controls: "Controls",
+  },
+  controls: {
+    title: "Controls",
+    description:
+      "Guilty Gear Strive game counts and win rates by control type.",
+    games: "Games played in the past 30 days",
+    winRates: "Classic vs Nexus win rates",
+    winRateNote:
+      "Win rates use games with a winner and one player on each control type.",
+    character: "Character",
+    overall: "Overall",
+    empty: "No games with recorded control types in the past 30 days.",
+    emptyWinRates:
+      "No Classic vs Nexus games with a winner in the past 30 days.",
+    error: "Could not load control statistics. Please try again later.",
   },
   popularity: {
     details: "Detailed statistics",

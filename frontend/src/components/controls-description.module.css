@@ -1,0 +1,13 @@
+.description {
+  margin: 0 0 12px;
+}
+
+.toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

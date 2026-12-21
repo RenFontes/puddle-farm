@@ -216,6 +216,11 @@ export interface ControlsResponse {
     nexus_vs_nexus: number;
     overall: ControlRecords;
     by_character: Record<string, ControlRecords>;
+    mirror: {
+      games: number;
+      overall: ControlRecords;
+      by_character: Record<string, ControlRecords>;
+    };
   };
 }
 

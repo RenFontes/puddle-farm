@@ -295,9 +295,24 @@ export const ja: Messages = {
     title: "操作タイプ",
     description: "Guilty Gear Striveの操作タイプ別の試合数と勝率。",
     games: "過去30日間の試合数",
+    overallWinRate: "全体勝率",
+    averageWinRateNote:
+      "勝敗が決まったClassic対Nexusの試合における各キャラクターの勝率を、キャラクターごとに均等に平均した値です。",
+    averageWinRate: "平均勝率",
+    control: "操作タイプ",
+    characters: "キャラクター数",
     winRates: "Classic対Nexusの勝率",
     winRateNote:
-      "両プレイヤーの操作タイプが異なり、勝敗が決まった試合を集計しています。",
+      "勝者が記録され、片方がClassic、もう片方がNexusを使用した試合のみを集計しています。",
+    winRateNoteDetails:
+      "全体はすべてのClassicプレイヤーとNexusプレイヤーの対戦結果を比較し、キャラクターごとの行はそのキャラクターが該当する操作タイプで対戦相手の操作タイプと戦った際の勝率を示します。",
+    showMore: "続きを読む",
+    showLess: "閉じる",
+    mirrorMatches: "ミラーマッチ：Nexus対Classic",
+    mirrorNote:
+      "同じキャラクター同士の対戦で、片方がClassic、もう片方がNexusを使用した試合です。",
+    emptyMirror:
+      "過去30日間にClassic対Nexusのミラーマッチはありません。",
     character: "キャラクター",
     overall: "全体",
     empty: "過去30日間に操作タイプが記録された試合はありません。",

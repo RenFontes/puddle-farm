@@ -553,12 +553,20 @@ struct ControlRecords {
 }
 
 #[derive(Default, Serialize)]
+struct MirrorMatchesData {
+    games: i64,
+    overall: ControlRecords,
+    by_character: BTreeMap<String, ControlRecords>,
+}
+
+#[derive(Default, Serialize)]
 struct ControlsData {
     classic_vs_classic: i64,
     classic_vs_nexus: i64,
     nexus_vs_nexus: i64,
     overall: ControlRecords,
     by_character: BTreeMap<String, ControlRecords>,
+    mirror: MirrorMatchesData,
 }
 
 impl ControlsData {
@@ -599,6 +607,20 @@ impl ControlsData {
                 .or_default()
                 .nexus
                 .add(nexus_wins, decided_games);
+        }
+
+        if row.char_a == row.char_b {
+            self.mirror.games += row.games;
+            self.mirror
+                .overall
+                .classic
+                .add(classic_wins, decided_games);
+            self.mirror.overall.nexus.add(nexus_wins, decided_games);
+            if let Some(&(code, _)) = CHAR_NAMES.get(classic_char as usize) {
+                let entry = self.mirror.by_character.entry(code.to_owned()).or_default();
+                entry.classic.add(classic_wins, decided_games);
+                entry.nexus.add(nexus_wins, decided_games);
+            }
         }
     }
 }
@@ -702,6 +724,56 @@ mod tests {
         assert_eq!(data.by_character[nexus_code].classic.wins, 0);
         assert_eq!(data.by_character[nexus_code].nexus.wins, 3);
         assert_eq!(data.by_character[nexus_code].nexus.games, 7);
+    }
+
+    #[test]
+    fn control_stats_track_classic_vs_nexus_mirror_matches() {
+        let mut data = ControlsData::default();
+        data.add_games(ControlGames {
+            control_type_a: super::CLASSIC_CONTROL,
+            control_type_b: super::NEXUS_CONTROL,
+            char_a: 0,
+            char_b: 0,
+            games: 4,
+            wins_a: 3,
+            wins_b: 1,
+        });
+        data.add_games(ControlGames {
+            control_type_a: super::NEXUS_CONTROL,
+            control_type_b: super::CLASSIC_CONTROL,
+            char_a: 1,
+            char_b: 1,
+            games: 2,
+            wins_a: 0,
+            wins_b: 2,
+        });
+        data.add_games(ControlGames {
+            control_type_a: super::CLASSIC_CONTROL,
+            control_type_b: super::NEXUS_CONTROL,
+            char_a: 0,
+            char_b: 1,
+            games: 5,
+            wins_a: 3,
+            wins_b: 2,
+        });
+
+        assert_eq!(data.classic_vs_nexus, 11);
+        assert_eq!(data.mirror.games, 6);
+        assert_eq!(data.mirror.overall.classic.wins, 5);
+        assert_eq!(data.mirror.overall.classic.games, 6);
+        assert_eq!(data.mirror.overall.nexus.wins, 1);
+        assert_eq!(data.mirror.overall.nexus.games, 6);
+        assert_eq!(data.mirror.by_character.len(), 2);
+        let classic_mirror = &data.mirror.by_character[crate::CHAR_NAMES[0].0];
+        assert_eq!(classic_mirror.classic.wins, 3);
+        assert_eq!(classic_mirror.classic.games, 4);
+        assert_eq!(classic_mirror.nexus.wins, 1);
+        assert_eq!(classic_mirror.nexus.games, 4);
+        let nexus_mirror = &data.mirror.by_character[crate::CHAR_NAMES[1].0];
+        assert_eq!(nexus_mirror.classic.wins, 2);
+        assert_eq!(nexus_mirror.classic.games, 2);
+        assert_eq!(nexus_mirror.nexus.wins, 0);
+        assert_eq!(nexus_mirror.nexus.games, 2);
     }
 
     #[test]

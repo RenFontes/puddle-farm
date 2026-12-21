@@ -11,10 +11,15 @@ import {
 } from "@mui/material";
 import type { Metadata } from "next";
 import { PlayerDateTime } from "../../components/classic/PlayerFormatting";
+import { ControlsDescription } from "../../components/ControlsDescription";
 import ladderStyles from "../../components/ladder/ladder.module.css";
 import { StatisticsNavigation } from "../../components/ladder/StatisticsNavigation";
 import statsStyles from "../../components/ladder/stats.module.css";
-import type { ControlRecord, ControlsResponse } from "../../interfaces/API";
+import type {
+  ControlRecord,
+  ControlRecords,
+  ControlsResponse,
+} from "../../interfaces/API";
 import { characterLabel } from "../../lib/ladder-characters";
 import { readJson } from "../../lib/server/api";
 import { getRequestPresentation } from "../../lib/server/site-preferences";
@@ -87,6 +92,23 @@ function ControlsTable({
   );
 }
 
+function averageWinRate(
+  records: Record<string, ControlRecords>,
+  side: "classic" | "nexus",
+) {
+  const rates = Object.values(records)
+    .map((record) => record[side])
+    .filter((record) => record.games > 0)
+    .map((record) => record.wins / record.games);
+  return {
+    rate:
+      rates.length > 0
+        ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length
+        : null,
+    characters: rates.length,
+  };
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const { messages } = await getRequestPresentation();
   return localizedMetadata({
@@ -120,14 +142,22 @@ export default async function ControlsPage() {
         ["Nexus vs Nexus", data.nexus_vs_nexus],
       ] as const)
     : [];
-  const characterRows = Object.entries(data?.by_character ?? {})
-    .map(([code, records]) => ({
-      code,
-      name: characterLabel(code, code, language),
-      ...records,
-    }))
-    .filter(({ classic, nexus }) => classic.games > 0 || nexus.games > 0)
-    .sort((a, b) => a.name.localeCompare(b.name, language));
+  const rowsFor = (records: Record<string, ControlRecords>) =>
+    Object.entries(records)
+      .map(([code, controlRecords]) => ({
+        code,
+        name: characterLabel(code, code, language),
+        ...controlRecords,
+      }))
+      .filter(({ classic, nexus }) => classic.games > 0 || nexus.games > 0)
+      .sort((a, b) => a.name.localeCompare(b.name, language));
+  const characterRows = rowsFor(data?.by_character ?? {});
+  const mirrorCharacterRows = rowsFor(data?.mirror.by_character ?? {});
+  const classicAverage = averageWinRate(
+    data?.by_character ?? {},
+    "classic",
+  );
+  const nexusAverage = averageWinRate(data?.by_character ?? {}, "nexus");
 
   const content = !data ? (
     <p className={ladder ? ladderStyles.error : undefined} role="alert">
@@ -155,13 +185,59 @@ export default async function ControlsPage() {
         )}
       </section>
       <section
+        aria-labelledby="control-overall-title"
+        className={ladder ? statsStyles.panel : undefined}
+      >
+        <h2 id="control-overall-title">{copy.overallWinRate}</h2>
+        {classicAverage.rate !== null || nexusAverage.rate !== null ? (
+          <>
+            <p>{copy.averageWinRateNote}</p>
+            <ControlsTable
+              ladder={ladder}
+              headingId="control-overall-title"
+              columns={[copy.control, copy.averageWinRate, copy.characters]}
+              rows={[
+                {
+                  key: "classic",
+                  label: "Classic",
+                  values: [
+                    classicAverage.rate === null
+                      ? "—"
+                      : percentage.format(classicAverage.rate),
+                    count.format(classicAverage.characters),
+                  ],
+                },
+                {
+                  key: "nexus",
+                  label: "Nexus",
+                  values: [
+                    nexusAverage.rate === null
+                      ? "—"
+                      : percentage.format(nexusAverage.rate),
+                    count.format(nexusAverage.characters),
+                  ],
+                },
+              ]}
+            />
+          </>
+        ) : (
+          <p>{copy.emptyWinRates}</p>
+        )}
+      </section>
+      <section
         aria-labelledby="control-win-rates-title"
         className={ladder ? statsStyles.panel : undefined}
       >
         <h2 id="control-win-rates-title">{copy.winRates}</h2>
         {data.overall.classic.games > 0 ? (
           <>
-            <p>{copy.winRateNote}</p>
+            <ControlsDescription
+              summary={copy.winRateNote}
+              details={copy.winRateNoteDetails}
+              moreLabel={copy.showMore}
+              lessLabel={copy.showLess}
+              className={ladder ? ladderStyles.note : undefined}
+            />
             <ControlsTable
               ladder={ladder}
               headingId="control-win-rates-title"
@@ -185,6 +261,41 @@ export default async function ControlsPage() {
           </>
         ) : (
           <p>{copy.emptyWinRates}</p>
+        )}
+      </section>
+      <section
+        aria-labelledby="control-mirror-title"
+        className={ladder ? statsStyles.panel : undefined}
+      >
+        <h2 id="control-mirror-title">{copy.mirrorMatches}</h2>
+        {data.mirror.games > 0 ? (
+          <>
+            <p>{copy.mirrorNote}</p>
+            <ControlsTable
+              ladder={ladder}
+              headingId="control-mirror-title"
+              columns={[copy.character, "Classic", "Nexus"]}
+              rows={[
+                {
+                  key: "overall",
+                  label: copy.overall,
+                  values: [
+                    formatRecord(data.mirror.overall.classic),
+                    formatRecord(data.mirror.overall.nexus),
+                  ],
+                },
+                ...mirrorCharacterRows.map(
+                  ({ code, name, classic, nexus }) => ({
+                    key: code,
+                    label: name,
+                    values: [formatRecord(classic), formatRecord(nexus)],
+                  }),
+                ),
+              ]}
+            />
+          </>
+        ) : (
+          <p>{copy.emptyMirror}</p>
         )}
       </section>
       <p className={ladder ? ladderStyles.note : undefined}>

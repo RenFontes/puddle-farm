@@ -1044,7 +1044,7 @@ components:
           description: Snapshot update time in UTC (YYYY-MM-DD HH:MM:SS)
         data:
           type: object
-          required: [classic_vs_classic, classic_vs_nexus, nexus_vs_nexus, overall, by_character, mirror]
+          required: [classic_vs_classic, classic_vs_nexus, nexus_vs_nexus, overall, by_character, character_win_rates, mirror]
           properties:
             classic_vs_classic: {type: integer, format: int64}
             classic_vs_nexus: {type: integer, format: int64}
@@ -1053,7 +1053,12 @@ components:
               $ref: '#/components/schemas/ControlRecords'
             by_character:
               type: object
-              description: Win records by character code. Each record uses the character on that side, against any opposing character.
+              description: Classic vs Nexus win records by character code. Each record uses the character on that side, against the opposite control type.
+              additionalProperties:
+                $ref: '#/components/schemas/ControlRecords'
+            character_win_rates:
+              type: object
+              description: Overall win records by character code and control type across all decided games in the past 30 days, against any opposing control type.
               additionalProperties:
                 $ref: '#/components/schemas/ControlRecords'
             mirror:

@@ -92,23 +92,6 @@ function ControlsTable({
   );
 }
 
-function averageWinRate(
-  records: Record<string, ControlRecords>,
-  side: "classic" | "nexus",
-) {
-  const rates = Object.values(records)
-    .map((record) => record[side])
-    .filter((record) => record.games > 0)
-    .map((record) => record.wins / record.games);
-  return {
-    rate:
-      rates.length > 0
-        ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length
-        : null,
-    characters: rates.length,
-  };
-}
-
 export async function generateMetadata(): Promise<Metadata> {
   const { messages } = await getRequestPresentation();
   return localizedMetadata({
@@ -152,12 +135,8 @@ export default async function ControlsPage() {
       .filter(({ classic, nexus }) => classic.games > 0 || nexus.games > 0)
       .sort((a, b) => a.name.localeCompare(b.name, language));
   const characterRows = rowsFor(data?.by_character ?? {});
+  const overallCharacterRows = rowsFor(data?.character_win_rates ?? {});
   const mirrorCharacterRows = rowsFor(data?.mirror.by_character ?? {});
-  const classicAverage = averageWinRate(
-    data?.by_character ?? {},
-    "classic",
-  );
-  const nexusAverage = averageWinRate(data?.by_character ?? {}, "nexus");
 
   const content = !data ? (
     <p className={ladder ? ladderStyles.error : undefined} role="alert">
@@ -189,39 +168,24 @@ export default async function ControlsPage() {
         className={ladder ? statsStyles.panel : undefined}
       >
         <h2 id="control-overall-title">{copy.overallWinRate}</h2>
-        {classicAverage.rate !== null || nexusAverage.rate !== null ? (
+        {overallCharacterRows.length > 0 ? (
           <>
-            <p>{copy.averageWinRateNote}</p>
+            <p>{copy.overallWinRateNote}</p>
             <ControlsTable
               ladder={ladder}
               headingId="control-overall-title"
-              columns={[copy.control, copy.averageWinRate, copy.characters]}
-              rows={[
-                {
-                  key: "classic",
-                  label: "Classic",
-                  values: [
-                    classicAverage.rate === null
-                      ? "—"
-                      : percentage.format(classicAverage.rate),
-                    count.format(classicAverage.characters),
-                  ],
-                },
-                {
-                  key: "nexus",
-                  label: "Nexus",
-                  values: [
-                    nexusAverage.rate === null
-                      ? "—"
-                      : percentage.format(nexusAverage.rate),
-                    count.format(nexusAverage.characters),
-                  ],
-                },
-              ]}
+              columns={[copy.character, "Classic", "Nexus"]}
+              rows={overallCharacterRows.map(
+                ({ code, name, classic, nexus }) => ({
+                  key: code,
+                  label: name,
+                  values: [formatRecord(classic), formatRecord(nexus)],
+                }),
+              )}
             />
           </>
         ) : (
-          <p>{copy.emptyWinRates}</p>
+          <p>{copy.emptyOverallWinRates}</p>
         )}
       </section>
       <section

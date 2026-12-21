@@ -292,11 +292,10 @@ export const ko = {
     description: "길티기어 스트라이브의 조작 방식별 경기 수와 승률입니다.",
     games: "최근 30일간 경기 수",
     overallWinRate: "전체 승률",
-    averageWinRateNote:
-      "승자가 결정된 Classic 대 Nexus 경기에서 각 캐릭터의 승률을 캐릭터별로 동일하게 평균한 값입니다.",
-    averageWinRate: "평균 승률",
-    control: "조작 방식",
-    characters: "캐릭터 수",
+    overallWinRateNote:
+      "최근 30일간 승자가 결정된 모든 경기에서 상대 조작 방식과 관계없이 캐릭터별 Classic 및 Nexus 사용 시의 전체 승률입니다.",
+    emptyOverallWinRates:
+      "최근 30일간 조작 방식별 캐릭터 승률 데이터가 없습니다.",
     winRates: "Classic 대 Nexus 승률",
     winRateNote:
       "승자가 기록된 경기 중 한 플레이어는 Classic, 다른 플레이어는 Nexus를 사용한 경기만 집계합니다.",

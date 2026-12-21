@@ -296,11 +296,10 @@ export const ja: Messages = {
     description: "Guilty Gear Striveの操作タイプ別の試合数と勝率。",
     games: "過去30日間の試合数",
     overallWinRate: "全体勝率",
-    averageWinRateNote:
-      "勝敗が決まったClassic対Nexusの試合における各キャラクターの勝率を、キャラクターごとに均等に平均した値です。",
-    averageWinRate: "平均勝率",
-    control: "操作タイプ",
-    characters: "キャラクター数",
+    overallWinRateNote:
+      "過去30日間に勝敗が決まったすべての試合における、キャラクターごとのClassicおよびNexus使用時の勝率です（相手の操作タイプを問いません）。",
+    emptyOverallWinRates:
+      "過去30日間に操作タイプ別のキャラクター勝率データはありません。",
     winRates: "Classic対Nexusの勝率",
     winRateNote:
       "勝者が記録され、片方がClassic、もう片方がNexusを使用した試合のみを集計しています。",

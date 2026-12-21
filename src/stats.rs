@@ -566,7 +566,21 @@ struct ControlsData {
     nexus_vs_nexus: i64,
     overall: ControlRecords,
     by_character: BTreeMap<String, ControlRecords>,
+    character_win_rates: BTreeMap<String, ControlRecords>,
     mirror: MirrorMatchesData,
+}
+
+#[derive(QueryableByName)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+struct CharacterControlRecordRow {
+    #[diesel(sql_type = SmallInt)]
+    char_id: i16,
+    #[diesel(sql_type = SmallInt)]
+    control_type: i16,
+    #[diesel(sql_type = BigInt)]
+    games: i64,
+    #[diesel(sql_type = BigInt)]
+    wins: i64,
 }
 
 impl ControlsData {
@@ -623,6 +637,24 @@ impl ControlsData {
             }
         }
     }
+
+    fn add_character_record(
+        &mut self,
+        char_id: i16,
+        control_type: i16,
+        wins: i64,
+        games: i64,
+    ) {
+        let Some(&(code, _)) = CHAR_NAMES.get(char_id as usize) else {
+            return;
+        };
+        let entry = self.character_win_rates.entry(code.to_owned()).or_default();
+        match control_type {
+            CLASSIC_CONTROL => entry.classic.add(wins, games),
+            NEXUS_CONTROL => entry.nexus.add(wins, games),
+            _ => {}
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -658,6 +690,42 @@ pub async fn get_controls(
     for row in rows {
         data.add_games(row);
     }
+
+    let character_rows = diesel::sql_query(
+        "
+        SELECT char_id, control_type,
+               SUM(games)::BIGINT AS games,
+               SUM(wins)::BIGINT AS wins
+        FROM (
+            SELECT char_a AS char_id, control_a AS control_type,
+                   COUNT(*) FILTER (WHERE winner IN (1, 2))::BIGINT AS games,
+                   COUNT(*) FILTER (WHERE winner = 1)::BIGINT AS wins
+            FROM games
+            WHERE timestamp >= (now() AT TIME ZONE 'UTC') - interval '30 days'
+              AND timestamp <= (now() AT TIME ZONE 'UTC')
+              AND control_a IN ($1, $2)
+            GROUP BY char_a, control_a
+            UNION ALL
+            SELECT char_b AS char_id, control_b AS control_type,
+                   COUNT(*) FILTER (WHERE winner IN (1, 2))::BIGINT AS games,
+                   COUNT(*) FILTER (WHERE winner = 2)::BIGINT AS wins
+            FROM games
+            WHERE timestamp >= (now() AT TIME ZONE 'UTC') - interval '30 days'
+              AND timestamp <= (now() AT TIME ZONE 'UTC')
+              AND control_b IN ($1, $2)
+            GROUP BY char_b, control_b
+        ) AS sides
+        GROUP BY char_id, control_type
+        ",
+    )
+    .bind::<SmallInt, _>(CLASSIC_CONTROL)
+    .bind::<SmallInt, _>(NEXUS_CONTROL)
+    .get_results::<CharacterControlRecordRow>(connection)
+    .await?;
+    for row in character_rows {
+        data.add_character_record(row.char_id, row.control_type, row.wins, row.games);
+    }
+
     Ok(ControlsSnapshot {
         timestamp: update_timestamp(),
         data,
@@ -774,6 +842,28 @@ mod tests {
         assert_eq!(nexus_mirror.classic.games, 2);
         assert_eq!(nexus_mirror.nexus.wins, 0);
         assert_eq!(nexus_mirror.nexus.games, 2);
+    }
+
+    #[test]
+    fn character_win_rates_combine_all_control_matchups() {
+        let mut data = ControlsData::default();
+        data.add_character_record(0, super::CLASSIC_CONTROL, 3, 5);
+        data.add_character_record(0, super::CLASSIC_CONTROL, 1, 4);
+        data.add_character_record(0, super::NEXUS_CONTROL, 2, 3);
+        data.add_character_record(1, super::NEXUS_CONTROL, 4, 7);
+        data.add_character_record(99, super::CLASSIC_CONTROL, 1, 1);
+        data.add_character_record(0, 7, 1, 1);
+
+        let classic = &data.character_win_rates[crate::CHAR_NAMES[0].0].classic;
+        assert_eq!(classic.wins, 4);
+        assert_eq!(classic.games, 9);
+        let nexus = &data.character_win_rates[crate::CHAR_NAMES[0].0].nexus;
+        assert_eq!(nexus.wins, 2);
+        assert_eq!(nexus.games, 3);
+        let other_nexus = &data.character_win_rates[crate::CHAR_NAMES[1].0].nexus;
+        assert_eq!(other_nexus.wins, 4);
+        assert_eq!(other_nexus.games, 7);
+        assert_eq!(data.character_win_rates.len(), 2);
     }
 
     #[test]

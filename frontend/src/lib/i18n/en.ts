@@ -291,11 +291,10 @@ export const en = {
       "Guilty Gear Strive game counts and win rates by control type.",
     games: "Games played in the past 30 days",
     overallWinRate: "Overall win rate",
-    averageWinRateNote:
-      "Average of the characters' win rates in decided Classic vs Nexus games, counting each character with data equally.",
-    averageWinRate: "Average win rate",
-    control: "Control",
-    characters: "Characters",
+    overallWinRateNote:
+      "Each character's overall win rate with Classic or Nexus across all decided games in the past 30 days, against any opposing control type.",
+    emptyOverallWinRates:
+      "No character control win rates in the past 30 days.",
     winRates: "Classic vs Nexus win rates",
     winRateNote:
       "Only games with a recorded winner where one player used Classic and the other used Nexus are counted.",

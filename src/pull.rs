@@ -261,6 +261,9 @@ async fn refresh_character_leaderboards(state: &crate::AppState) -> Result<(), S
             Err(error) => {
                 error!(character = char_short, %error, "Could not fetch character leaderboard");
                 failures.push(format!("{char_short}: {error}"));
+                if ggst_api::is_session_blocked_error(&error) {
+                    break;
+                }
             }
         }
     }
@@ -409,18 +412,37 @@ where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    let first_error = match request().await {
+        Ok(value) => return Ok(value),
+        Err(error) => error,
+    };
+    if ggst_api::is_session_blocked_error(&first_error) {
+        warn!(
+            operation,
+            error = %first_error,
+            "GGST request skipped while the API session is blocked"
+        );
+        return Err(first_error);
+    }
+    warn!(operation, error = %first_error, "GGST request failed; retrying once");
+    tokio::time::sleep(Duration::from_millis(750)).await;
     match request().await {
         Ok(value) => Ok(value),
-        Err(first_error) => {
-            warn!(operation, error = %first_error, "GGST request failed; retrying once");
-            tokio::time::sleep(Duration::from_millis(750)).await;
-            match request().await {
-                Ok(value) => Ok(value),
-                Err(second_error) => {
-                    error!(operation, error = %second_error, "GGST request failed after retry");
-                    crate::alerts::notify_request_failure(operation, &second_error).await;
-                    Err(second_error)
-                }
+        Err(second_error) => {
+            // If the retry only failed because the first failure paused the
+            // session, report and return the original cause instead of the
+            // derived "session is blocked" message.
+            let reported_error = if ggst_api::is_session_blocked_error(&second_error) {
+                &first_error
+            } else {
+                &second_error
+            };
+            error!(operation, error = %reported_error, "GGST request failed after retry");
+            crate::alerts::notify_request_failure(operation, reported_error).await;
+            if ggst_api::is_session_blocked_error(&second_error) {
+                Err(first_error)
+            } else {
+                Err(second_error)
             }
         }
     }

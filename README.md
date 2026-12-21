@@ -56,6 +56,14 @@ from the same directory so the API and puller can read the session in
 a paused session after maintenance, touch `token.txt`. Remove it to have the
 puller obtain a new session from Steam.
 
+The production timer `puddle-farm-token-renew.timer` renews the GGST token every
+24 hours. When a request fails because the session expired or was rejected
+(status 3/4 or HTTP 401/403), the running process also requests
+`puddle-farm-token-renew.service` automatically (rate-limited to once every 10
+minutes). Install `systemd/puddle-farm-token-renew.sudoers` as
+`/etc/sudoers.d/puddle-farm-token-renew` (mode 0440) so the puller user can
+trigger the root-owned renewal service.
+
 To refresh all leaderboard snapshots once without starting the continuous
 puller, run `cargo run -- rankings` while Steam is running and logged in. The
 command reuses `token.txt` or obtains a session from Steam if the file is absent.

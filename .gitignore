@@ -4,4 +4,6 @@
 *.rdb
 token.txt
 .token.txt.*.tmp
+.token-renew.requested
 /logs
+SERVER_ACCESS.md

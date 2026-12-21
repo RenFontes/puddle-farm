@@ -1,0 +1,2 @@
+# Allow the puller (steam user) to request an automatic GGST token renewal.
+steam ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block puddle-farm-token-renew.service

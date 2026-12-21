@@ -8,12 +8,17 @@ use lazy_static::lazy_static;
 use reqwest::header;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{error::Error, fmt, ops::Deref};
+use std::{error::Error, fmt, path::Path, process::Command};
 use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
+const SESSION_BLOCKED_PREFIX: &str = "the current GGST API session is blocked";
+const AUTO_RENEWAL_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const AUTO_RENEWAL_MARKER: &str = ".token-renew.requested";
+
 struct BlockedSession {
     token: String,
+    error: String,
     blocked_at: std::time::SystemTime,
 }
 
@@ -65,13 +70,91 @@ impl fmt::Display for ReplayPageError {
 
 impl Error for ReplayPageError {}
 
+pub fn is_session_blocked_error(error: &str) -> bool {
+    error.starts_with(SESSION_BLOCKED_PREFIX)
+}
+
+fn token_renewal_needed(error: &str) -> bool {
+    [
+        "GGST server returned status 3",
+        "GGST server returned status 4",
+        "HTTP 401",
+        "HTTP 403",
+    ]
+    .iter()
+    .any(|needle| error.contains(needle))
+}
+
+fn claim_auto_renewal(path: &Path, now: std::time::SystemTime) -> bool {
+    if let Ok(modified) = std::fs::metadata(path).and_then(|metadata| metadata.modified()) {
+        match now.duration_since(modified) {
+            Ok(elapsed) if elapsed < AUTO_RENEWAL_COOLDOWN => return false,
+            // A marker timestamp slightly in the future must still count as
+            // recent rather than bypassing the cooldown.
+            Err(_) => return false,
+            _ => {}
+        }
+    }
+    std::fs::write(path, format!("{now:?}\n")).is_ok()
+}
+
+fn request_automatic_token_renewal(error: &str) {
+    if !claim_auto_renewal(Path::new(AUTO_RENEWAL_MARKER), std::time::SystemTime::now()) {
+        warn!(
+            %error,
+            "Skipping automatic GGST token renewal; another renewal was requested recently"
+        );
+        return;
+    }
+    let error = error.to_owned();
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(|| {
+            Command::new("sudo")
+                .args([
+                    "-n",
+                    "/usr/bin/systemctl",
+                    "start",
+                    "--no-block",
+                    "puddle-farm-token-renew.service",
+                ])
+                .stdin(std::process::Stdio::null())
+                .output()
+        })
+        .await;
+        match result {
+            Ok(Ok(output)) if output.status.success() => {
+                info!(%error, "Requested automatic GGST token renewal");
+            }
+            Ok(Ok(output)) => warn!(
+                %error,
+                status = %output.status,
+                stderr = %String::from_utf8_lossy(&output.stderr).trim(),
+                "Automatic GGST token renewal request failed"
+            ),
+            Ok(Err(command_error)) => warn!(
+                %error,
+                command_error = %command_error,
+                "Could not start automatic GGST token renewal command"
+            ),
+            Err(task_error) => warn!(
+                %error,
+                task_error = %task_error,
+                "Automatic GGST token renewal task failed"
+            ),
+        }
+    });
+}
+
 pub async fn block_session(token: &str, error: &str) {
-    if mark_session_blocked(token).await {
+    if mark_session_blocked(token, error).await {
         warn!(%error, "Paused GGST requests for the current API session");
+        if token_renewal_needed(error) {
+            request_automatic_token_renewal(error);
+        }
     }
 }
 
-async fn mark_session_blocked(token: &str) -> bool {
+async fn mark_session_blocked(token: &str, error: &str) -> bool {
     let mut blocked = BLOCKED_TOKEN.lock().await;
     if blocked
         .as_ref()
@@ -81,27 +164,32 @@ async fn mark_session_blocked(token: &str) -> bool {
     } else {
         *blocked = Some(BlockedSession {
             token: token.to_owned(),
+            error: error.to_owned(),
             blocked_at: std::time::SystemTime::now(),
         });
         true
     }
 }
 
-pub async fn session_is_blocked(token: &str) -> bool {
+async fn blocked_session_reason(token: &str) -> Option<String> {
     let mut blocked = BLOCKED_TOKEN.lock().await;
-    let resume_reason = match blocked.deref() {
-        None => return false,
+    let resume_reason = match blocked.as_ref() {
+        None => return None,
         Some(session) if session.token != token => "a new API session arrived",
         // Touching token.txt after the block (e.g. once server maintenance
         // ends) requests a retry of the same session without a new token.
         Some(session) if file_modified_since("token.txt", session.blocked_at) => {
             "token.txt was touched to request a retry"
         }
-        Some(_) => return true,
+        Some(session) => return Some(session.error.clone()),
     };
     info!("Resuming GGST server requests; {resume_reason}");
     *blocked = None;
-    false
+    None
+}
+
+pub async fn session_is_blocked(token: &str) -> bool {
+    blocked_session_reason(token).await.is_some()
 }
 
 fn file_modified_since(path: &str, reference: std::time::SystemTime) -> bool {
@@ -112,10 +200,9 @@ fn file_modified_since(path: &str, reference: std::time::SystemTime) -> bool {
 }
 
 async fn ensure_session_is_active(token: &str) -> Result<(), String> {
-    if session_is_blocked(token).await {
-        Err("the current GGST API session is blocked".to_owned())
-    } else {
-        Ok(())
+    match blocked_session_reason(token).await {
+        Some(reason) => Err(format!("{SESSION_BLOCKED_PREFIX}: {reason}")),
+        None => Ok(()),
     }
 }
 
@@ -155,18 +242,30 @@ async fn decode_session_response<T: for<'a> Deserialize<'a>>(
 }
 
 pub async fn get_player_stats(player_id: String) -> Result<String, String> {
+    let first_error = match get_player_stats_once(&player_id).await {
+        Ok(result) => return Ok(result),
+        Err(error) => error,
+    };
+    if is_session_blocked_error(&first_error) {
+        warn!(%player_id, error = %first_error, "get_player_stats skipped while the GGST API session is blocked");
+        return Err(first_error);
+    }
+    warn!(%player_id, error = %first_error, "get_player_stats failed; retrying once");
+    tokio::time::sleep(std::time::Duration::from_millis(750)).await;
     match get_player_stats_once(&player_id).await {
         Ok(result) => Ok(result),
-        Err(first_error) => {
-            warn!(%player_id, error = %first_error, "get_player_stats failed; retrying once");
-            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
-            match get_player_stats_once(&player_id).await {
-                Ok(result) => Ok(result),
-                Err(second_error) => {
-                    error!(%player_id, error = %second_error, "get_player_stats failed after retry");
-                    crate::alerts::notify_request_failure("get_player_stats", &second_error).await;
-                    Err(second_error)
-                }
+        Err(second_error) => {
+            let reported_error = if is_session_blocked_error(&second_error) {
+                &first_error
+            } else {
+                &second_error
+            };
+            error!(%player_id, error = %reported_error, "get_player_stats failed after retry");
+            crate::alerts::notify_request_failure("get_player_stats", reported_error).await;
+            if is_session_blocked_error(&second_error) {
+                Err(first_error)
+            } else {
+                Err(second_error)
             }
         }
     }
@@ -887,8 +986,9 @@ fn deserialize_response<T: for<'a> Deserialize<'a>>(
 mod tests {
     use super::{ProfileError, ProfileRequests};
     use super::{
-        ReplayPageError, deserialize_response, file_modified_since, is_transient_status,
-        load_token_file, mark_session_blocked, session_is_blocked,
+        AUTO_RENEWAL_COOLDOWN, ReplayPageError, blocked_session_reason, claim_auto_renewal,
+        deserialize_response, file_modified_since, is_session_blocked_error, is_transient_status,
+        load_token_file, mark_session_blocked, session_is_blocked, token_renewal_needed,
     };
 
     #[tokio::test(start_paused = true)]
@@ -1193,10 +1293,60 @@ mod tests {
 
     #[tokio::test]
     async fn a_different_session_clears_the_block() {
-        assert!(mark_session_blocked("old-session").await);
+        assert!(mark_session_blocked("old-session", "GGST server returned status 3").await);
         assert!(session_is_blocked("old-session").await);
-        assert!(!mark_session_blocked("old-session").await);
+        assert_eq!(
+            blocked_session_reason("old-session").await.as_deref(),
+            Some("GGST server returned status 3")
+        );
+        assert!(!mark_session_blocked("old-session", "another error").await);
         assert!(!session_is_blocked("new-session").await);
+    }
+
+    #[test]
+    fn only_expired_or_rejected_sessions_request_token_renewal() {
+        for error in [
+            "failed to decode replay data: GGST server returned status 3 (advertised versions: 0.5.0, 0.0.2, 0.0.2)",
+            "Couldn't decode rank match legend: GGST server returned status 4",
+            "get_replay (page 0) returned HTTP 401 Unauthorized",
+            "get_replay (page 0) returned HTTP 403 Forbidden",
+        ] {
+            assert!(token_renewal_needed(error), "expected renewal for {error}");
+        }
+        for error in [
+            "GGST server returned status 2 (maintenance)",
+            "get_replay (page 0) returned HTTP 503 Service Unavailable",
+            "failed to decrypt replay data",
+            "connection reset",
+        ] {
+            assert!(!token_renewal_needed(error), "unexpected renewal for {error}");
+        }
+    }
+
+    #[test]
+    fn blocked_errors_are_recognized_without_matching_unrelated_errors() {
+        assert!(is_session_blocked_error(
+            "the current GGST API session is blocked: failed to decode replay data: GGST server returned status 3"
+        ));
+        assert!(!is_session_blocked_error(
+            "failed to decode replay data: GGST server returned status 3"
+        ));
+    }
+
+    #[test]
+    fn automatic_renewal_requests_are_rate_limited() {
+        let path = std::env::temp_dir().join(format!(
+            "pf-renew-marker-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let now = std::time::SystemTime::now();
+        assert!(claim_auto_renewal(&path, now));
+        assert!(!claim_auto_renewal(&path, now));
+        assert!(claim_auto_renewal(
+            &path,
+            now + AUTO_RENEWAL_COOLDOWN + std::time::Duration::from_secs(1)
+        ));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -1,9 +1,9 @@
 [Unit]
-Description=Renew GGST API token every 48 hours
+Description=Renew GGST API token every 24 hours
 
 [Timer]
-OnActiveSec=48h
-OnUnitActiveSec=48h
+OnActiveSec=24h
+OnUnitActiveSec=24h
 AccuracySec=1min
 Unit=puddle-farm-token-renew.service
 

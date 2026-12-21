@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 use crate::CHAR_NAMES;
 
 const UPDATE_TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
-const POPULARITY_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+pub const POPULARITY_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 
 fn update_timestamp() -> String {
     Utc::now().format(UPDATE_TIMESTAMP_FORMAT).to_string()
@@ -153,25 +153,59 @@ fn popularity_cache() -> &'static Mutex<Option<CachedPopularity>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
-/// The popularity query scans every game in the last month. Cache the small
-/// result briefly so page views do not repeatedly run the expensive aggregate.
-pub async fn get_popularity_cached(
+fn popularity_refresh_lock() -> &'static Mutex<()> {
+    static REFRESH: OnceLock<Mutex<()>> = OnceLock::new();
+    REFRESH.get_or_init(|| Mutex::new(()))
+}
+
+async fn refresh_popularity_cache_inner(
     connection: &mut AsyncPgConnection,
+    reuse_existing: bool,
 ) -> Result<Popularity, diesel::result::Error> {
-    let cache = popularity_cache();
-    let mut guard = cache.lock().await;
-    if let Some(cached) = guard.as_ref() {
-        if cached.fetched_at.elapsed() < POPULARITY_CACHE_TTL {
+    let _refresh = popularity_refresh_lock().lock().await;
+    if reuse_existing {
+        if let Some(cached) = popularity_cache().lock().await.as_ref() {
             return Ok(cached.value.clone());
         }
     }
 
+    // Keep serving the previous cache while the expensive query runs. Only
+    // replace it after the new result has been fully calculated.
     let value = get_popularity(connection).await?;
-    *guard = Some(CachedPopularity {
-        value: value.clone(),
-        fetched_at: tokio::time::Instant::now(),
-    });
+    let age_secs = {
+        let mut guard = popularity_cache().lock().await;
+        let age_secs = guard.as_ref().map(|cached| cached.fetched_at.elapsed().as_secs());
+        *guard = Some(CachedPopularity {
+            value: value.clone(),
+            fetched_at: tokio::time::Instant::now(),
+        });
+        age_secs
+    };
+    tracing::info!(
+        previous_cache_age_secs = ?age_secs,
+        "Refreshed popularity cache"
+    );
     Ok(value)
+}
+
+/// Recompute popularity and atomically replace the cached value once ready.
+/// If the query fails, the previous cache is kept untouched.
+pub async fn refresh_popularity_cache(
+    connection: &mut AsyncPgConnection,
+) -> Result<Popularity, diesel::result::Error> {
+    refresh_popularity_cache_inner(connection, false).await
+}
+
+/// The popularity query scans every game in the last month. Serve the cached
+/// value while a background refresh runs; only compute on demand if the cache
+/// is still empty after startup.
+pub async fn get_popularity_cached(
+    connection: &mut AsyncPgConnection,
+) -> Result<Popularity, diesel::result::Error> {
+    if let Some(cached) = popularity_cache().lock().await.as_ref() {
+        return Ok(cached.value.clone());
+    }
+    refresh_popularity_cache_inner(connection, true).await
 }
 
 pub async fn get_popularity(

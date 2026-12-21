@@ -1060,6 +1060,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             // No args, run the web server
             let _guard = init_tracing("web");
 
+            let popularity_pool = state.db_pool.clone();
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(stats::POPULARITY_CACHE_TTL);
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    interval.tick().await;
+                    let mut connection = match popularity_pool.get().await {
+                        Ok(connection) => connection,
+                        Err(error) => {
+                            tracing::error!(
+                                %error,
+                                "Could not get database connection to refresh popularity cache"
+                            );
+                            continue;
+                        }
+                    };
+                    if let Err(error) = stats::refresh_popularity_cache(&mut connection).await {
+                        tracing::error!(
+                            %error,
+                            "Popularity cache refresh failed; keeping previous cache"
+                        );
+                    }
+                }
+            });
+
             let app = Router::new()
                 .route("/api/player/:id", get(player))
                 .route(

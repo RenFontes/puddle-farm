@@ -95,7 +95,7 @@ mod replay_schedule_tests {
 const MAX_REPLAY_PAGES: usize = 30;
 const REPLAY_CATALOG_PAGE_LIMIT: usize = 100;
 const BACKFILL_PAGE_DELAY_MS: u64 = 1000;
-const GLOBAL_LEADERBOARD_REFRESH_SECONDS: u64 = 60 * 60;
+const GLOBAL_LEADERBOARD_REFRESH_SECONDS: u64 = 6 * 60 * 60;
 const LEGEND_LEADERBOARD_REFRESH_SECONDS: u64 = 60 * 60;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

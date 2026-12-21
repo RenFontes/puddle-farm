@@ -7,7 +7,7 @@ import { computeShowNext } from "../../lib/rankings";
 import { ApiError, readJson } from "../../lib/server/api";
 import { getAggregatedRanking, getRanking } from "../../lib/server/rankings";
 import type { Language } from "../../lib/site-preferences";
-import { ONE_HOUR_MS } from "../../utils/time";
+import { SIX_HOURS_MS } from "../../utils/time";
 import { UpdateCountdown } from "../classic/UpdateCountdown";
 import { CharacterSelector } from "./CharacterSelector";
 import { ControlFilter } from "./ControlFilter";
@@ -109,7 +109,7 @@ export async function LadderRankingContent({
               <div className={styles.note}>
                 <UpdateCountdown
                   includeHours
-                  updateAt={result.lastUpdateMs + ONE_HOUR_MS}
+                  updateAt={result.lastUpdateMs + SIX_HOURS_MS}
                   renderedAt={Date.now()}
                   lastUpdateAt={result.lastUpdateMs}
                   language={language}

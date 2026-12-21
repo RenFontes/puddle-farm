@@ -1,4 +1,6 @@
 ﻿use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use chrono::Utc;
 use diesel::{
@@ -7,10 +9,12 @@ use diesel::{
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use serde::Serialize;
+use tokio::sync::Mutex;
 
 use crate::CHAR_NAMES;
 
 const UPDATE_TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+const POPULARITY_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 
 fn update_timestamp() -> String {
     Utc::now().format(UPDATE_TIMESTAMP_FORMAT).to_string()
@@ -130,12 +134,44 @@ struct PopularityRow {
     per_character_total: i64,
 }
 
+#[derive(Clone)]
 pub struct Popularity {
     pub per_player: Vec<(String, i64)>,
     pub per_character: Vec<(String, i64)>,
     pub per_player_total: i64,
     pub per_character_total: i64,
     pub last_update: String,
+}
+
+struct CachedPopularity {
+    value: Popularity,
+    fetched_at: tokio::time::Instant,
+}
+
+fn popularity_cache() -> &'static Mutex<Option<CachedPopularity>> {
+    static CACHE: OnceLock<Mutex<Option<CachedPopularity>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// The popularity query scans every game in the last month. Cache the small
+/// result briefly so page views do not repeatedly run the expensive aggregate.
+pub async fn get_popularity_cached(
+    connection: &mut AsyncPgConnection,
+) -> Result<Popularity, diesel::result::Error> {
+    let cache = popularity_cache();
+    let mut guard = cache.lock().await;
+    if let Some(cached) = guard.as_ref() {
+        if cached.fetched_at.elapsed() < POPULARITY_CACHE_TTL {
+            return Ok(cached.value.clone());
+        }
+    }
+
+    let value = get_popularity(connection).await?;
+    *guard = Some(CachedPopularity {
+        value: value.clone(),
+        fetched_at: tokio::time::Instant::now(),
+    });
+    Ok(value)
 }
 
 pub async fn get_popularity(

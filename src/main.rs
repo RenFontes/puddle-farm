@@ -594,7 +594,7 @@ async fn popularity(
     let mut db = pools.db_pool.get().await.map_err(|error| {
         (StatusCode::SERVICE_UNAVAILABLE, error.to_string())
     })?;
-    let results = crate::stats::get_popularity(&mut db)
+    let results = crate::stats::get_popularity_cached(&mut db)
         .await
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
 

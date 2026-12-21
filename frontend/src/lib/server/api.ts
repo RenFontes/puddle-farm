@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { parseApiJson } from "../api-json";
 
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 export class ApiError extends Error {
   constructor(public readonly status: number) {

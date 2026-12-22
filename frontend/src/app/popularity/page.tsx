@@ -11,9 +11,11 @@ import {
   Typography,
 } from "@mui/material";
 import type { Metadata } from "next";
+import type { CSSProperties } from "react";
 import { LoadFailure } from "../../components/classic/LoadFailure";
 import { PlayerDateTime } from "../../components/classic/PlayerFormatting";
 import { SortLink } from "../../components/classic/SortLink";
+import { CharacterPortrait } from "../../components/ladder/CharacterPortrait";
 import { LadderPopularityContent } from "../../components/ladder/PopularityContent";
 import type { PopularityResult } from "../../interfaces/API";
 import { getClassicMessages, getPageCopy } from "../../lib/i18n/classic";
@@ -56,7 +58,7 @@ export default async function PopularityPage({
   const messages = getClassicMessages(presentation.language).popularity;
   const [data, names] = await Promise.all([
     readJson<PopularityResult>("/popularity").catch(() => null),
-    japanese && presentation.design === "classic"
+    presentation.design === "classic"
       ? getCharacters().catch(() => ({}))
       : Promise.resolve({}),
   ]);
@@ -166,43 +168,70 @@ export default async function PopularityPage({
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {sortPopularityData(entries, state).map((row) => (
-                        <TableRow key={row.name}>
-                          <TableCell
-                            component="th"
-                            scope="row"
-                            sx={{
-                              position: "sticky",
-                              left: 0,
-                              background: "black",
-                              zIndex: 1,
-                            }}
-                          >
-                            {japanese
-                              ? characterLabel(
-                                  codes.get(row.name) ?? "",
-                                  row.name,
-                                  "ja",
-                                )
-                              : row.name}
-                          </TableCell>
-                          <TableCell>
-                            <Tooltip
-                              title={`${row.value} ${kind === "player" ? "Players" : "Games"}`}
-                              arrow
+                      {sortPopularityData(entries, state).map((row) => {
+                        const short = codes.get(row.name);
+                        return (
+                          <TableRow key={row.name}>
+                            <TableCell
+                              component="th"
+                              scope="row"
+                              sx={{
+                                position: "sticky",
+                                left: 0,
+                                background: "black",
+                                zIndex: 1,
+                              }}
                             >
-                              <span>
-                                {(total > 0
-                                  ? ((row.value / total) * 100) /
-                                    (kind === "character" ? 2 : 1)
-                                  : 0
-                                ).toFixed(2)}
-                                %
-                              </span>
-                            </Tooltip>
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                              <Box
+                                component="span"
+                                sx={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 0.75,
+                                }}
+                              >
+                                <span>
+                                  {japanese
+                                    ? characterLabel(
+                                        short ?? "",
+                                        row.name,
+                                        "ja",
+                                      )
+                                    : row.name}
+                                </span>
+                                {short && (
+                                  <Box
+                                    component="span"
+                                    style={
+                                      {
+                                        "--portrait-size": "24px",
+                                      } as CSSProperties
+                                    }
+                                    sx={{ display: "inline-flex" }}
+                                  >
+                                    <CharacterPortrait short={short} />
+                                  </Box>
+                                )}
+                              </Box>
+                            </TableCell>
+                            <TableCell>
+                              <Tooltip
+                                title={`${row.value} ${kind === "player" ? "Players" : "Games"}`}
+                                arrow
+                              >
+                                <span>
+                                  {(total > 0
+                                    ? ((row.value / total) * 100) /
+                                      (kind === "character" ? 2 : 1)
+                                    : 0
+                                  ).toFixed(2)}
+                                  %
+                                </span>
+                              </Tooltip>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </TableContainer>

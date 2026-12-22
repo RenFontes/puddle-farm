@@ -82,6 +82,12 @@ export async function LadderPopularityContent({
                       ) : (
                         name
                       )}
+                      {short && (
+                        <CharacterPortrait
+                          short={short}
+                          className={styles.pickPortrait}
+                        />
+                      )}
                     </span>
                     <span className={styles.pickTrack} aria-hidden="true">
                       <span

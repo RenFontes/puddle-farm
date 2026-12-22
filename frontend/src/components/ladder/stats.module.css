@@ -78,6 +78,19 @@
   flex: none;
   object-fit: contain;
 }
+.versusRate {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.versusRate[data-result="win"] {
+  color: var(--ladder-rating-gain, #66bb6a);
+}
+.versusRate[data-result="loss"] {
+  color: var(--ladder-rating-loss, #ef5350);
+}
+.versusRate[data-result="even"] {
+  color: inherit;
+}
 .chart {
   min-height: 500px;
 }

@@ -64,7 +64,7 @@ function ControlsTable({
   ladder: boolean;
   headingId: string;
   columns?: { key: string; label: ReactNode }[];
-  rows: { key: string; label: ReactNode; values: string[] }[];
+  rows: { key: string; label: ReactNode; values: ReactNode[] }[];
 }) {
   const Root = ladder ? "table" : Table;
   const Head = ladder ? "thead" : TableHead;
@@ -144,10 +144,19 @@ export default async function ControlsPage() {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
-  const formatRecord = ({ wins, games }: ControlRecord) =>
-    games > 0
-      ? `${percentage.format(wins / games)} (${count.format(wins)}/${count.format(games)})`
-      : "—";
+  const formatRecord = ({ wins, games }: ControlRecord) => {
+    if (games <= 0) return "—";
+    const rate = wins / games;
+    const result = rate > 0.5 ? "win" : rate < 0.5 ? "loss" : "even";
+    return (
+      <>
+        <span className={statsStyles.versusRate} data-result={result}>
+          {percentage.format(rate)}
+        </span>{" "}
+        ({count.format(wins)}/{count.format(games)})
+      </>
+    );
+  };
   const matchCounts = data
     ? ([
         ["Classic vs Classic", data.classic_vs_classic],

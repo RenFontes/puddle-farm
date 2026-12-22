@@ -651,7 +651,11 @@ async fn login_and_store_token(token: &mut Option<String>) -> Result<String, Str
 
     match decrypt_response::<responses::Login>(&response_bytes) {
         Ok(r) => {
-            info!("Got GGST API token");
+            info!(
+                account_name = %r.body.data.name,
+                player_id = %r.body.data._strive_id,
+                "Got GGST API token"
+            );
             write_token_file(&r.header.token)?;
             *token = Some(r.header.token.to_owned());
             Ok(r.header.token)

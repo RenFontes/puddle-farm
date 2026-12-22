@@ -42,7 +42,7 @@ pub struct InnerLogin {
     _string1: String,
     pub name: String,
     _steam_id: String,
-    _strive_id: String,
+    pub _strive_id: String,
     _platform: i64,
 }
 

@@ -57,6 +57,27 @@
 .tableWrap tbody tr:nth-child(even) {
   background: var(--paper);
 }
+.characterLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.characterPortrait {
+  --portrait-size: 22px;
+}
+.controlHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: middle;
+}
+.controlHeader img {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  object-fit: contain;
+}
 .chart {
   min-height: 500px;
 }

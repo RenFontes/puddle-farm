@@ -10,8 +10,12 @@ import {
   Typography,
 } from "@mui/material";
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
+import classicIcon from "../../../public/controls/classic.png";
+import nexusIcon from "../../../public/controls/nexus.png";
 import { PlayerDateTime } from "../../components/classic/PlayerFormatting";
 import { ControlsDescription } from "../../components/ControlsDescription";
+import { CharacterPortrait } from "../../components/ladder/CharacterPortrait";
 import ladderStyles from "../../components/ladder/ladder.module.css";
 import { StatisticsNavigation } from "../../components/ladder/StatisticsNavigation";
 import statsStyles from "../../components/ladder/stats.module.css";
@@ -25,6 +29,32 @@ import { readJson } from "../../lib/server/api";
 import { getRequestPresentation } from "../../lib/server/site-preferences";
 import { localizedMetadata } from "../../lib/server-metadata";
 
+function ControlHeader({
+  control,
+  label,
+}: {
+  control: "Classic" | "Nexus";
+  label: string;
+}) {
+  const icon = control === "Classic" ? classicIcon : nexusIcon;
+  return (
+    <span className={statsStyles.controlHeader} title={label}>
+      {/* biome-ignore lint/performance/noImgElement: small static control icon. */}
+      <img src={icon.src} alt="" width={256} height={256} />
+      <span>{control}</span>
+    </span>
+  );
+}
+
+function characterLabelWithPortrait(code: string, name: string) {
+  return (
+    <span className={statsStyles.characterLabel}>
+      <span>{name}</span>
+      <CharacterPortrait short={code} className={statsStyles.characterPortrait} />
+    </span>
+  );
+}
+
 function ControlsTable({
   ladder,
   headingId,
@@ -33,8 +63,8 @@ function ControlsTable({
 }: {
   ladder: boolean;
   headingId: string;
-  columns?: string[];
-  rows: { key: string; label: string; values: string[] }[];
+  columns?: { key: string; label: ReactNode }[];
+  rows: { key: string; label: ReactNode; values: string[] }[];
 }) {
   const Root = ladder ? "table" : Table;
   const Head = ladder ? "thead" : TableHead;
@@ -47,13 +77,13 @@ function ControlsTable({
       {columns && (
         <Head>
           <Row>
-            {columns.map((label, index) =>
+            {columns.map(({ key, label }, index) =>
               ladder ? (
-                <th key={label} scope="col">
+                <th key={key} scope="col">
                   {label}
                 </th>
               ) : (
-                <TableCell key={label} align={index === 0 ? "left" : "right"}>
+                <TableCell key={key} align={index === 0 ? "left" : "right"}>
                   {label}
                 </TableCell>
               ),
@@ -73,7 +103,7 @@ function ControlsTable({
             )}
             {values.map((value, index) => (
               <DataCell
-                key={columns?.[index + 1] ?? label}
+                key={columns?.[index + 1]?.key ?? `${key}-${index}`}
                 align={ladder ? undefined : "right"}
               >
                 {value}
@@ -125,6 +155,35 @@ export default async function ControlsPage() {
         ["Nexus vs Nexus", data.nexus_vs_nexus],
       ] as const)
     : [];
+  const totalMatches = matchCounts.reduce((sum, [, games]) => sum + games, 0);
+  const formatGameCount = (games: number) =>
+    games > 0 && totalMatches > 0
+      ? `${count.format(games)} (${percentage.format(games / totalMatches)})`
+      : "—";
+  const controlColumns = [
+    {
+      key: "classic",
+      label: (
+        <ControlHeader
+          control="Classic"
+          label={messages.player.classicControls}
+        />
+      ),
+    },
+    {
+      key: "nexus",
+      label: (
+        <ControlHeader
+          control="Nexus"
+          label={messages.player.nexusControls}
+        />
+      ),
+    },
+  ];
+  const characterColumns = [
+    { key: "character", label: copy.character },
+    ...controlColumns,
+  ];
   const rowsFor = (records: Record<string, ControlRecords>) =>
     Object.entries(records)
       .map(([code, controlRecords]) => ({
@@ -156,7 +215,7 @@ export default async function ControlsPage() {
             rows={matchCounts.map(([label, games]) => ({
               key: label,
               label,
-              values: [count.format(games)],
+              values: [formatGameCount(games)],
             }))}
           />
         ) : (
@@ -174,11 +233,11 @@ export default async function ControlsPage() {
             <ControlsTable
               ladder={ladder}
               headingId="control-overall-title"
-              columns={[copy.character, "Classic", "Nexus"]}
+              columns={characterColumns}
               rows={overallCharacterRows.map(
                 ({ code, name, classic, nexus }) => ({
                   key: code,
-                  label: name,
+                  label: characterLabelWithPortrait(code, name),
                   values: [formatRecord(classic), formatRecord(nexus)],
                 }),
               )}
@@ -205,7 +264,7 @@ export default async function ControlsPage() {
             <ControlsTable
               ladder={ladder}
               headingId="control-win-rates-title"
-              columns={[copy.character, "Classic", "Nexus"]}
+              columns={characterColumns}
               rows={[
                 {
                   key: "overall",
@@ -217,7 +276,7 @@ export default async function ControlsPage() {
                 },
                 ...characterRows.map(({ code, name, classic, nexus }) => ({
                   key: code,
-                  label: name,
+                  label: characterLabelWithPortrait(code, name),
                   values: [formatRecord(classic), formatRecord(nexus)],
                 })),
               ]}
@@ -238,7 +297,7 @@ export default async function ControlsPage() {
             <ControlsTable
               ladder={ladder}
               headingId="control-mirror-title"
-              columns={[copy.character, "Classic", "Nexus"]}
+              columns={characterColumns}
               rows={[
                 {
                   key: "overall",
@@ -251,7 +310,7 @@ export default async function ControlsPage() {
                 ...mirrorCharacterRows.map(
                   ({ code, name, classic, nexus }) => ({
                     key: code,
-                    label: name,
+                    label: characterLabelWithPortrait(code, name),
                     values: [formatRecord(classic), formatRecord(nexus)],
                   }),
                 ),

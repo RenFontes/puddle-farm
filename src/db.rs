@@ -294,7 +294,6 @@ pub async fn get_aggregated_leaderboard(
              LEFT JOIN player_ratings AS rating
                ON rating.id = entry.player_id AND rating.char_id = entry.char_id
              WHERE entry.board = 'character'
-               AND ($3::SMALLINT IS NULL OR rating.control = $3)
          ),
          best_entries AS (
              SELECT DISTINCT ON (player_id)
@@ -306,10 +305,20 @@ pub async fn get_aggregated_leaderboard(
                     is_legend
              FROM character_entries
              ORDER BY player_id, rating DESC, char_id ASC
+         ),
+         ranked_entries AS (
+             SELECT ROW_NUMBER() OVER (
+                        ORDER BY rating DESC, player_name ASC, player_id ASC
+                    ) AS rank,
+                    player_id,
+                    player_name,
+                    rating,
+                    char_id,
+                    is_legend,
+                    control
+             FROM best_entries
          )
-         SELECT ROW_NUMBER() OVER (
-                    ORDER BY rating DESC, player_name ASC, player_id ASC
-                ) AS rank,
+         SELECT rank,
                 player_id,
                 player_name,
                 rating,
@@ -319,8 +328,9 @@ pub async fn get_aggregated_leaderboard(
                 (SELECT MAX(updated_at)
                  FROM leaderboard_snapshots
                  WHERE board = 'character') AS updated_at
-         FROM best_entries
-         ORDER BY rating DESC, player_name ASC, player_id ASC
+         FROM ranked_entries
+         WHERE ($3::SMALLINT IS NULL OR control = $3)
+         ORDER BY rank ASC
          LIMIT $1 OFFSET $2",
     )
     .bind::<BigInt, _>(count)

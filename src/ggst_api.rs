@@ -653,6 +653,7 @@ async fn login_and_store_token(token: &mut Option<String>) -> Result<String, Str
         Ok(r) => {
             info!(
                 account_name = %r.body.data.name,
+                steam_id = %r.body.data._steam_id,
                 player_id = %r.body.data._strive_id,
                 "Got GGST API token"
             );

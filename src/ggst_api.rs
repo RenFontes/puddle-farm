@@ -100,7 +100,7 @@ fn claim_auto_renewal(path: &Path, now: std::time::SystemTime) -> bool {
 
 fn request_automatic_token_renewal(error: &str) {
     if !claim_auto_renewal(Path::new(AUTO_RENEWAL_MARKER), std::time::SystemTime::now()) {
-        warn!(
+        debug!(
             %error,
             "Skipping automatic GGST token renewal; another renewal was requested recently"
         );
@@ -190,6 +190,22 @@ async fn blocked_session_reason(token: &str) -> Option<String> {
 
 pub async fn session_is_blocked(token: &str) -> bool {
     blocked_session_reason(token).await.is_some()
+}
+
+/// Returns whether the session is blocked. When it is blocked because of an
+/// expired or rejected token, retry the automatic renewal once the cooldown
+/// allows it; otherwise a failed replacement token would leave the session
+/// stuck until the next scheduled renewal.
+pub async fn handle_blocked_session(token: &str) -> bool {
+    match blocked_session_reason(token).await {
+        Some(reason) => {
+            if token_renewal_needed(&reason) {
+                request_automatic_token_renewal(&reason);
+            }
+            true
+        }
+        None => false,
+    }
 }
 
 fn file_modified_since(path: &str, reference: std::time::SystemTime) -> bool {

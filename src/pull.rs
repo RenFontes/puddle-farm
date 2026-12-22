@@ -162,7 +162,7 @@ pub async fn pull_and_update_continuous(state: crate::AppState) {
                 }
             };
 
-            if ggst_api::session_is_blocked(&token).await {
+            if ggst_api::handle_blocked_session(&token).await {
                 continue;
             }
 

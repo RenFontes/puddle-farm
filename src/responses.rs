@@ -39,7 +39,7 @@ pub struct Login {
 #[allow(dead_code)]
 #[derive(Deserialize, Debug)]
 pub struct InnerLogin {
-    _string1: String,
+    pub _string1: String,
     pub name: String,
     pub _steam_id: String,
     pub _strive_id: String,
